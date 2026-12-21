@@ -3,7 +3,7 @@ let H=[],R=[],I={},meta={},filtered=[],searchIndex=[];
 let REL=[],REL_I={},relByBiz=new Map(),relByShip=new Map(),relShips=[];
 let sortState={key:null,dir:null};
 let renderedCount=0;
-const RENDER_CHUNK=500;
+const RENDER_CHUNK=100;
 const SEP=' | ';
 
 const FILTERS=[
@@ -30,13 +30,15 @@ const collator=new Intl.Collator('ko-KR',{numeric:true,sensitivity:'base'});
 function splitMulti(v){
   const s=clean(v);
   if(!s)return [];
+  if(!s.includes('|'))return [s];
   return s.split(/\s+\|\s+/).map(x=>x.trim()).filter(Boolean);
 }
 function joinUnique(values){
   return [...new Set(values.filter(Boolean))].join(SEP);
 }
 function includesToken(v,target){
-  return splitMulti(v).includes(target);
+  const value=clean(v);
+  return value.includes('|')?splitMulti(value).includes(target):!!value&&value===target;
 }
 function setStatus(text,state=''){
   const el=$('.status');
@@ -131,7 +133,16 @@ function parseCsvRows(text){
     }else if(c==='"')quoted=true;
     else if(c===','){row.push(field);field='';}
     else if(c==='\n'){row.push(field);rows.push(row);row=[];field='';}
-    else if(c!=='\r')field+=c;
+    else if(c!=='\r'){
+      // Slice ordinary fields once; quoted delimiters and escaped quotes use the state machine.
+      const start=i;
+      while(i+1<text.length){
+        const code=text.charCodeAt(i+1);
+        if(code===44||code===10||code===13||code===34)break;
+        i++;
+      }
+      field+=text.slice(start,i+1);
+    }
   }
   if(field.length||row.length){row.push(field);rows.push(row);}
   return rows;
@@ -150,19 +161,29 @@ function parseEmbeddedCsv(csvText,manifest){
   I=Object.fromEntries(H.map((h,i)=>[h,i]));
   const idx=Object.fromEntries(baseHeaders.map((h,i)=>[h,i]));
 
-  R=data.slice(1).filter(row=>row.some(v=>clean(v)!=='')).map(row=>{
-    const base=baseHeaders.map((h,i)=>clean(row[i]));
-    const channels=splitMulti(base[idx['채널']]);
-    const types=joinUnique(channels.map(ch=>typeForChannel(ch,lookup)));
-    const modes=joinUnique(channels.map(ch=>modeForChannel(ch,lookup)));
-    const address=[clean(base[idx['주소']]),clean(base[idx['상세주소']])].filter(Boolean).join(' ');
-    return [...base,types||'기타',modes||'기타',address];
-  });
+  // Reuse parsed rows, normalising each cell once. The channel combinations repeat.
+  const classifications=new Map();
+  R=[];
+  for(let i=1;i<data.length;i++){
+    const row=data[i];
+    if(!row.some(v=>clean(v)!==''))continue;
+    row.length=baseHeaders.length;
+    for(let j=0;j<row.length;j++)row[j]=clean(row[j]);
+    const channel=row[idx['채널']];
+    let derived=classifications.get(channel);
+    if(!derived){
+      const channels=splitMulti(channel);
+      derived=[joinUnique(channels.map(ch=>typeForChannel(ch,lookup)))||'기타',
+               joinUnique(channels.map(ch=>modeForChannel(ch,lookup)))||'기타'];
+      classifications.set(channel,derived);
+    }
+    row.push(...derived,[row[idx['주소']],row[idx['상세주소']]].filter(Boolean).join(' '));
+    R.push(row);
+  }
 
-  searchIndex=R.map(r=>
-    ['사업자번호','판매처','판매처명','실납처','실납처명','채널','채널명','사원명','영업담당','대표자명','사무소명','통합주소','CSO업체명','위탁재고관리처명','전화번호','팩스번호','휴대폰번호','이메일']
-      .map(k=>val(r,k)).join(' ').toLowerCase()
-  );
+  const searchColumns=['사업자번호','판매처','판매처명','실납처','실납처명','채널','채널명','사원명','영업담당','대표자명','사무소명','통합주소','CSO업체명','위탁재고관리처명','전화번호','팩스번호','휴대폰번호','이메일']
+    .map(k=>I[k]);
+  searchIndex=R.map(row=>searchColumns.map(i=>row[i]??'').join(' ').toLowerCase());
 
   meta={
     source_file:manifest.source_file||'261104 코드.xlsx',
@@ -341,7 +362,13 @@ function businessCount(rows,predicate=()=>true){
   for(const r of rows)if(predicate(r))n++;
   return n;
 }
+let allTotals;
 function renderKpis(rows=R){
+  // Sorting and clearing filters can reuse the complete source totals.
+  if(rows.length===R.length&&rows.length&&allTotals?.source===R){
+    $('#kpis').innerHTML=allTotals.html;
+    return;
+  }
   const cards=[
     ['전체 레코드',meta.original_record_count,'원본 행 기준','accent'],
     ['판매처 코드',uniqueTokenCount(rows,'판매처'),'현재 조건 · 고유 판매처',''],
@@ -357,6 +384,7 @@ function renderKpis(rows=R){
       <div class="hint">${c[2]}</div>
     </div>
   `).join('');
+  if(rows.length===R.length&&rows.length)allTotals={source:R,html:$('#kpis').innerHTML};
 }
 function currentSelections(){
   return Object.fromEntries(FILTERS.map(f=>[f.id,$('#'+f.id).value]));
@@ -418,30 +446,20 @@ function refreshCascadingFilters(query,fieldQueries=currentFieldQueries()){
     const el=$('#'+f.id);
     const current=selections[f.id];
     const allowed=getAvailableValues(f,selections,query,fieldQueries);
-    el.innerHTML=`<option value="">${f.label}</option>`;
-    for(const v of allowed){
-      const o=document.createElement('option');
-      o.value=v;
-      o.textContent=f.id==='channelFilter' ? `${v} · ${meta.lookup?.[v]?.['채널명']||''}` : v;
-      el.appendChild(o);
+    if(optionLists.get(el)!==allowed){
+      const options=document.createDocumentFragment();
+      options.appendChild(new Option(f.label,''));
+      for(const v of allowed){
+        const label=f.id==='channelFilter' ? `${v} · ${meta.lookup?.[v]?.['채널명']||''}` : v;
+        options.appendChild(new Option(label,v));
+      }
+      el.replaceChildren(options);
+      optionLists.set(el,allowed);
     }
-    if(current&&allowed.includes(current))el.value=current;
+    el.value=current||'';
   }
 }
-function setupFilters(){
-  const empty=Object.fromEntries(FILTERS.map(f=>[f.id,'']));
-  for(const f of FILTERS){
-    const el=$('#'+f.id);
-    const values=getAvailableValues(f,empty,'');
-    el.innerHTML=`<option value="">${f.label}</option>`;
-    for(const v of values){
-      const o=document.createElement('option');
-      o.value=v;
-      o.textContent=f.id==='channelFilter' ? `${v} · ${meta.lookup?.[v]?.['채널명']||''}` : v;
-      el.appendChild(o);
-    }
-  }
-}
+const optionLists=new WeakMap();
 function updateSortMarks(){
   document.querySelectorAll('th.sortable').forEach(th=>{
     const mark=th.querySelector('.sort-mark');
@@ -459,14 +477,18 @@ function sortFiltered(){
   filtered.sort((a,b)=>collator.compare(clean(val(a,k)),clean(val(b,k)))*dir);
 }
 function apply(){
+  clearTimeout(timer);
   if(!R.length)return;
   const query=$('#q').value.trim().toLowerCase();
   const fieldQueries=currentFieldQueries();
   refreshCascadingFilters(query,fieldQueries);
   const selections=currentSelections();
-  const out=[];
-  for(let i=0;i<R.length;i++)if(matchesRow(R[i],i,selections,null,query,fieldQueries))out.push(R[i]);
-  filtered=out;
+  const unrestricted=!query&&!Object.values(fieldQueries).some(Boolean)&&!Object.values(selections).some(Boolean);
+  if(unrestricted)filtered=R.slice();
+  else{
+    filtered=[];
+    for(let i=0;i<R.length;i++)if(matchesRow(R[i],i,selections,null,query,fieldQueries))filtered.push(R[i]);
+  }
   renderShiptoMatches(fieldQueries.shipNameFilter||fieldQueries.shipCodeFilter||query);
   sortFiltered();
   renderKpis(filtered);
@@ -508,12 +530,12 @@ function renderNextChunk(){
   let html='';
   for(let i=renderedCount;i<end;i++)html+=rowHtml(filtered[i],i);
   tb.insertAdjacentHTML('beforeend',html);
-  for(let i=renderedCount;i<end;i++){
-    const tr=tb.querySelector(`tr[data-i="${i}"]`);
-    if(tr)tr.onclick=()=>showDetail(filtered[i]);
-  }
   renderedCount=end;
 }
+$('#rows').addEventListener('click',event=>{
+  const tr=event.target.closest('tr[data-i]');
+  if(tr&&filtered[tr.dataset.i])showDetail(filtered[tr.dataset.i]);
+});
 function info(k,v,wide=false){
   const parts=splitMulti(v);
   const display=parts.length>1 ? parts.map(x=>`<div class="detail-item">${esc(x)}</div>`).join('') : esc(v||'-');
@@ -558,7 +580,6 @@ async function init(){
     $('#dataGuide').textContent=`통합 마스터 DB 연결 완료 · ${fmt(meta.business_count)}개 사업자 · 전화 ${fmt(meta.contact_coverage['전화번호']||0)}개`;
     $('#ruleNote').textContent=meta.derived_rule;
     renderGuide();
-    setupFilters();
     enableControls(true);
     setStatus(meta.relation_error?`${fmt(meta.business_count)}개 사업자 DB 연결 · 관계 DB 오류`:`${fmt(meta.business_count)}개 사업자 · ${fmt(meta.shipto_count||0)}개 실납처 관계 연결 완료`,meta.relation_error?'error':'ready');
     apply();

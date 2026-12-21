@@ -286,3 +286,16 @@ th,td,.info,.assign-row{border-color:var(--stroke)}
  .assign-row span,.assign-vendors{font-size:12px}
  .module-tally,.feature-copy small,.kpi .hint{font-size:11px}
 }
+
+/* Keep the results scroller local and show the current filter without zooming. */
+.table-wrap{scrollbar-color:#56586b var(--inset);overscroll-behavior-x:contain}
+@media(max-width:680px){
+ .shell{padding-top:12px}.topbar{gap:8px;margin-bottom:10px}
+ .filter-set .quick-filters select{font-size:16px;min-height:44px}
+ .filter-set .quick-filters .field-filter,.filter-set .quick-filters .ghost{min-height:44px}
+ .select-filters #staffFilter{grid-column:1/-1}
+ .table-wrap th,.table-wrap td{font-size:13px;line-height:1.55}
+ .active-filter-chip,.catalog-channel-button{min-height:40px}
+ .feature-copy b{line-height:1.35}
+}
+@media(max-width:370px){.filter-set .quick-filters #modeFilter{grid-column:1/-1;grid-row:2}}
