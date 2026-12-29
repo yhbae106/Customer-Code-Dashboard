@@ -8,6 +8,7 @@
 <title>판매처 통합 조회</title>
 <link rel="stylesheet" href="style.css?v=6b542dec5c97" />
 <link rel="stylesheet" href="experience.css?v=914ce36e88fe" />
+<link rel="stylesheet" href="account-map.css?v=20261229-1" />
 </head>
 <body>
 <div class="shell">
@@ -23,6 +24,7 @@
 
   <nav class="feature-nav" aria-label="주요 조회 기능">
     <a class="feature-link is-active" href="#accountSearch" data-focus="q"><span class="feature-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg></span><span class="feature-copy"><b>거래처 통합조회</b><small>판매처 · 실납처 · 영업담당</small></span><span class="feature-arrow" aria-hidden="true">↗</span></a>
+    <a class="feature-link map-link" href="#accountMap" aria-controls="mapBody"><span class="feature-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 10c0 5.5-8 12-8 12S4 15.5 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.7"/></svg></span><span class="feature-copy"><b>거래처 지도</b><small>지역별 분포 · 판매처 위치</small></span><span class="feature-arrow" aria-hidden="true">↗</span></a>
     <a class="feature-link" href="#catalogPanel"><span class="feature-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 2 8 4.5v10L12 21l-8-4.5v-10L12 2Z"/><path d="M4 6.5 12 11l8-4.5M12 11v10"/></svg></span><span class="feature-copy"><b>주문 가능 품목</b><small>제품군 · 제품명 ↔ 채널</small></span><span class="feature-arrow" aria-hidden="true">↗</span></a>
     <a class="feature-link" href="#accountSearch" data-focus="shipNameFilter"><span class="feature-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20v-1a6 6 0 0 1 12 0v1M17 6a3 3 0 0 1 0 6M18 15a5 5 0 0 1 3 4"/></svg></span><span class="feature-copy"><b>실납처 담당 관계</b><small>채널 · 사무소 · 담당자</small></span><span class="feature-arrow" aria-hidden="true">↗</span></a>
     <a class="feature-link" href="#guidePanel"><span class="feature-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5"/></svg></span><span class="feature-copy"><b>채널 분류표</b><small>간납 · 종합도매 · 온라인</small></span><span class="feature-arrow" aria-hidden="true">↗</span></a>
@@ -98,6 +100,51 @@
     <div class="kpi"><div class="label">온라인</div><div class="value">-</div><div class="hint">고유 사업자 기준</div></div>
   </section>
 
+  <section class="panel map-card" id="accountMap" aria-label="거래처 지도">
+    <h2><button type="button" id="mapToggle" aria-expanded="false" aria-controls="mapBody">
+      <span class="feature-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 10c0 5.5-8 12-8 12S4 15.5 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.7"/></svg></span>
+      <span class="map-heading">거래처 지도<small id="mapSummary">현재 조회 조건 · 판매처 주소 기준</small></span>
+      <span class="map-toggle-label" id="mapToggleLabel">지도 열기</span>
+    </button></h2>
+    <div id="mapBody" hidden>
+      <div id="mapState" role="status">판매처 정보를 준비하고 있습니다.</div>
+      <div id="mapContent" hidden>
+        <div class="map-toolbar">
+          <div class="map-selectors">
+            <select id="mapProvince" aria-label="지도 시도"></select>
+            <select id="mapDistrict" aria-label="지도 시군구"></select>
+            <button id="mapReset" type="button">전체 보기</button>
+          </div>
+          <div id="mapKinds" role="group" aria-label="표시 기준별 필터"></div>
+        </div>
+        <div class="map-layout">
+          <div class="map-stage">
+            <div id="mapView" role="region" aria-label="판매처 위치와 지역별 사업자 수"></div>
+            <div id="mapEmpty" hidden></div>
+            <div id="mapNotice" role="status" hidden></div>
+            <div id="mapEditor" hidden>
+              <span>지도를 움직여 중앙에 위치를 맞추세요. 이 브라우저에만 저장됩니다.</span>
+              <button type="button" id="mapSave">위치 저장</button><button type="button" id="mapCancel">취소</button>
+            </div>
+          </div>
+          <aside class="map-side" aria-label="지도 거래처 목록">
+            <div class="map-side-head"><strong id="mapListCount" aria-live="polite"></strong><button type="button" id="mapBack" hidden>목록으로</button></div>
+            <div id="mapList" tabindex="0" aria-label="판매처 선택"></div>
+          </aside>
+        </div>
+        <div class="map-help">
+          <span id="mapHint">지역이나 숫자를 눌러 확대하고, 판매처를 선택해 위치와 주소를 확인하세요.</span>
+          <details><summary>위치 기준 및 출처</summary>
+            <p>판매처 주소로 사업자별 한 번씩 집계합니다. 지도에서 고른 지역과 위치 기준은 지도에만 적용됩니다.</p>
+            <p><b>건물 주소 일치</b>는 같은 지역·도로명·건물번호의 공개 좌표입니다. 실제 출입구와 차이가 날 수 있습니다. <b>도로 주변</b>은 같은 도로에서 건물 본번 차이가 10 이내인 인근 건물을 참고한 위치입니다. <b>시·군·구</b>는 해당 지역의 대표 위치에 합산합니다. 방문 전 지도 앱에서 주소를 확인하세요.</p>
+            <p>위치 지정은 현재 브라우저에만 저장됩니다. 지도 앱 링크를 누르면 해당 주소로 검색합니다. 거리 지도는 OpenStreetMap에서 현재 보이는 영역의 이미지 타일을 불러옵니다.</p>
+            <p>위치 자료는 국립중앙의료원 <a href="https://www.data.go.kr/data/15000736/openapi.do" target="_blank" rel="noopener noreferrer">전국 병·의원 찾기</a> 및 <a href="https://www.data.go.kr/data/15000576/openapi.do" target="_blank" rel="noopener noreferrer">전국 약국 정보</a>의 <a href="https://github.com/KoreanDragons/lights-on-clinic-data/tree/219d63d2edb00e605edbb2c1f68f4e406b61b1f1/data" target="_blank" rel="noopener noreferrer">2026.12.28 집계본</a>을 가공했습니다. 일부 건물은 <a href="https://findby.co.kr/" target="_blank" rel="noopener noreferrer">파인드바이</a>와 <a href="https://fps.purpleo.co.kr/" target="_blank" rel="noopener noreferrer">전국테마지도</a>에 공개된 동일 주소의 좌표를 사용했습니다. 전국 윤곽은 <a href="https://github.com/southkorea/southkorea-maps/tree/master/kostat/2018" target="_blank" rel="noopener noreferrer">통계청 2018 센서스 경계</a>를 단순화해 현재 행정구역과 일부 다를 수 있습니다.</p>
+          </details>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <section class="workspace" id="accountResults" aria-label="거래처 조회 결과와 상세 정보">
     <div class="panel results-panel">
       <div class="panel-head results-head">
@@ -169,9 +216,10 @@
   <footer>데이터 기준 <span id="sourceName">261104 코드.xlsx</span> · 기본 DB 자동 연결</footer>
 </div>
 
-<script src="app.js?v=20261104-master9-579367f91961"></script>
+<script src="app.js?v=20261104-master9-map1"></script>
 <script src="filter-index.js?v=4f6c588e42c1"></script>
 <script src="channel-products.js?v=20261106-ux2" defer></script>
 <script src="experience.js?v=20261106-ux2" defer></script>
+<script src="map-card.js?v=20261229-1" defer></script>
 </body>
 </html>

@@ -186,6 +186,7 @@ function parseEmbeddedCsv(csvText,manifest){
   searchIndex=R.map(row=>searchColumns.map(i=>row[i]??'').join(' ').toLowerCase());
 
   meta={
+    sourceVersion:manifest.sha256,
     source_file:manifest.source_file||'261104 코드.xlsx',
     original_record_count:Number(manifest.original_record_count||205507),
     business_count:R.length,
@@ -498,6 +499,7 @@ function apply(){
   $('#tableWrap').scrollTop=0;
   renderNextChunk();
   updateSortMarks();
+  document.dispatchEvent(new Event('accounts:updated'));
 }
 function multiDisplay(v){
   const arr=splitMulti(v);
@@ -508,7 +510,8 @@ function rowHtml(r,n){
   const saleCodes=splitMulti(val(r,'판매처'));
   return `
     <tr data-i="${n}">
-      <td><div class="name">${saleNames.slice(0,2).map(esc).join('<br>')||'-'}</div><div class="code">${saleCodes.slice(0,3).map(esc).join(' · ')} · 사업자 ${esc(val(r,'사업자번호'))}</div></td>
+      <td><div class="name">${saleNames.slice(0,2).map(esc).join('<br>')||'-'}</div><div class="code">${saleCodes.slice(0,3).map(esc).join(' · ')} · 사업자 ${esc(val(r,'사업자번호'))}</div>
+        <button class="locate-account" type="button" aria-label="${esc(saleNames[0]||'거래처')} 지도에서 보기">지도 보기</button></td>
       <td><strong>${multiDisplay(val(r,'채널'))}</strong><div class="code">${multiDisplay(val(r,'채널명'))}</div></td>
       <td>${splitMulti(val(r,'유형')).map(x=>`<span class="badge">${esc(x)}</span>`).join(' ')}</td>
       <td>${splitMulti(val(r,'영업방식')).map(x=>`<span class="badge ${x==='온라인'?'online':x==='오프라인'?'offline':''}">${esc(x)}</span>`).join(' ')}</td>
@@ -534,12 +537,21 @@ function renderNextChunk(){
 }
 $('#rows').addEventListener('click',event=>{
   const tr=event.target.closest('tr[data-i]');
-  if(tr&&filtered[tr.dataset.i])showDetail(filtered[tr.dataset.i]);
+  if(!tr||!filtered[tr.dataset.i])return;
+  if(event.target.closest('.locate-account')){
+    event.stopPropagation();
+    requestMap(filtered[tr.dataset.i]);
+    return;
+  }
+  showDetail(filtered[tr.dataset.i]);
 });
 function info(k,v,wide=false){
   const parts=splitMulti(v);
   const display=parts.length>1 ? parts.map(x=>`<div class="detail-item">${esc(x)}</div>`).join('') : esc(v||'-');
   return `<div class="info ${wide?'wide':''}"><div class="k">${esc(k)}</div><div class="v">${display}</div></div>`;
+}
+function requestMap(row){
+  document.dispatchEvent(new CustomEvent('account:locate',{detail:row}));
 }
 function showDetail(r){
   const groups=[
@@ -555,6 +567,7 @@ function showDetail(r){
       <div class="channel">${esc(val(r,'사업자번호'))}</div>
       <h2>${esc(splitMulti(val(r,'판매처명'))[0]||'사업자 상세')}</h2>
       <div class="meta">${fmt(splitMulti(val(r,'판매처')).length)}개 판매처 · 실납처별 담당 관계 제공</div>
+      <button class="locate-account" id="detailMapBtn" type="button">지도에서 보기</button>
     </div>
     <div class="detail-body">
       <div class="section-title relation-title">실납처별 · 채널별 · 담당자</div>
@@ -565,6 +578,7 @@ function showDetail(r){
       `).join('')}
     </div>
   `;
+  $('#detailMapBtn').onclick=()=>requestMap(r);
 }
 async function init(){
   try{
@@ -586,6 +600,7 @@ async function init(){
   }catch(e){
     console.error(e);
     setStatus('기본 DB 연결 실패','error');
+    $('#mapState').textContent='기본 DB가 연결되지 않아 지도를 열 수 없습니다. 새로고침 후 다시 시도해 주세요.';
     $('#dataGuide').textContent='기본 DB를 불러오지 못했습니다. 새로고침 후 다시 확인해 주세요.';
     $('#rows').innerHTML=`<tr><td colspan="8" class="loading-cell">기본 DB 연결 실패<br><small>${esc(e.message)}</small></td></tr>`;
   }

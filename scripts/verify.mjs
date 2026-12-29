@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import {checkMap} from './check-map.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
@@ -106,4 +107,5 @@ if(!deploy.includes("data/customer-master.gz")||!deploy.includes("data/relations
 ok('runtime dependency and single-file database guards verified');
 
 if(process.exitCode)process.exit(process.exitCode);
+checkMap(root,dataRows,header,html);
 console.log('CUSTOMER DB HARNESS PASS');
