@@ -102,12 +102,17 @@ td .locate-account{font-size:11px;padding:5px 9px}
 .map-help details[open]{width:100%}
 .map-help a{color:var(--ice)}
 .map-help p{margin:7px 0}
-@media(max-width:1070px){
+@media(max-width:1210px){
  #mapTypeHelp{display:none}
+}
+@media(min-width:851px) and (max-width:980px){
+ .map-type-bar{gap:7px}
+ #mapBody #mapTypes button{padding:7px 8px;gap:5px}
 }
 @media(max-width:850px){
  .map-type-bar{gap:6px;margin:0 0 9px;padding-bottom:9px}
  .map-multiple{margin-left:auto;min-height:30px}
+ .map-type-bar .inactive-toggle{min-height:36px;padding:6px 8px}
  #mapTypes{order:3;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));width:100%;gap:5px}
  #mapBody #mapTypes button{flex-direction:column;gap:2px;min-height:48px;padding:5px 1px;font-size:12px;line-height:1.4}
  #mapTypes button b{font-size:12px}
@@ -140,6 +145,9 @@ td .locate-account{font-size:11px;padding:5px 9px}
  .map-heading small{max-width:150px}
 }
 @media(max-width:365px){
+ .map-type-bar>strong,.map-type-bar .inactive-toggle,.map-multiple{font-size:11px}
+ .map-type-bar .inactive-toggle{padding:6px;gap:4px}
+ .map-type-bar .inactive-toggle input{width:14px;height:14px}
  #mapTypes{gap:3px}
  #mapBody #mapTypes button,#mapTypes button b{font-size:11px}
 }

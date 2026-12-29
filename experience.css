@@ -300,3 +300,19 @@ th,td,.info,.assign-row{border-color:var(--stroke)}
  .feature-copy b{line-height:1.35}
 }
 @media(max-width:370px){.filter-set .quick-filters #modeFilter{grid-column:1/-1;grid-row:2}}
+
+.account-scope,.inactive-toggle{display:flex;align-items:center;gap:10px}
+.account-scope{flex-wrap:wrap;justify-content:flex-end}
+#statusScope{font-size:12px;color:var(--muted)}
+.inactive-toggle{gap:7px;min-height:37px;padding:7px 11px;border:1px solid var(--edge);border-radius:10px;background:var(--inset);font-size:12px;font-weight:650;color:var(--label);white-space:nowrap;cursor:pointer;user-select:none}
+.inactive-toggle input{margin:0;width:16px;height:16px;accent-color:var(--amber);cursor:pointer}
+.inactive-toggle:hover,.inactive-toggle:focus-within{border-color:var(--accent)}
+.inactive-toggle:has(:checked),.account-status{border-color:var(--amber);color:var(--amber);background:#3d3023}
+.account-status{display:inline-block;margin:2px 7px 2px 0;padding:2px 6px;border-radius:5px;font-size:11px;font-weight:650;line-height:1.45;vertical-align:middle}
+.guide-rule+.guide-rule{padding-top:0}
+@media(max-width:680px){
+ #accountSearch .module-heading{flex-wrap:wrap;gap:8px}
+ .account-scope{width:100%;justify-content:space-between;gap:5px}
+ .inactive-toggle{min-height:39px;padding:7px 9px}
+ #statusScope{font-size:11px}
+}

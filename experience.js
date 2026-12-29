@@ -96,7 +96,10 @@
     });
   });
   renderActiveFilters();
-  document.addEventListener('accounts:updated',renderActiveFilters);
+  document.addEventListener('accounts:updated',event=>{
+    if(event.detail?.statusChanged)clearDetail();
+    renderActiveFilters();
+  });
 
   navLinks.forEach(link=>{
     link.addEventListener('click',event=>{

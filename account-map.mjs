@@ -17,7 +17,8 @@ const precision=k=>'<span class="location-kind kind-'+k+'">'+names[k]+'</span>';
 const inKorea=([y,x])=>Number.isFinite(y)&&Number.isFinite(x)&&y>32.8&&y<39&&x>124&&x<132.2;
 
 async function matches(){
-  const addresses=R.map(row=>val(row,'통합주소'));
+  // Pin IDs and saved positions always use unfiltered master order.
+  const addresses=fullView.rows.map(row=>val(row,'통합주소'));
   // Run the initial nationwide address join off the UI thread.
   let worker;
   try{
@@ -118,6 +119,7 @@ export async function createMap(){
     }else if(!map.hasLayer(tiles))tiles.addTo(map);
   }
   const byRow=new WeakMap();
+  const pointFor=row=>byRow.get(row.original||row);
   function position(o){
     const i=o.id*4;
     const custom=saved[o.id];
@@ -129,7 +131,7 @@ export async function createMap(){
     const point=map.project(coordsOf(o),0);
     o.px=point.x;o.py=point.y;
   }
-  R.forEach((row,id)=>{
+  fullView.rows.forEach((row,id)=>{
     const [p='',d='']=regions[coords[id*4+1]]||[];
     const o={row,id,p,d,types:AccountTypes.tokens(val(row,'유형'))};position(o);byRow.set(row,o);
   });
@@ -166,7 +168,7 @@ export async function createMap(){
     const counts=new Map();
     let total=0;
     for(const row of typeScope){
-      const o=byRow.get(row);
+      const o=pointFor(row);
       if((p&&p!==o.p)||(d&&d!==o.d))continue;
       total++;
       for(const type of o.types)counts.set(type,(counts.get(type)||0)+1);
@@ -230,7 +232,8 @@ export async function createMap(){
     if(updateTypes)renderTypes();
     selectKind();
     const provinces=new Set(mapped.map(o=>o.p));
-    national=provinces.size>=6&&mapped.length>=60;
+    // Keep the nationwide wholesale overview available with inactive accounts hidden.
+    national=provinces.size>=6&&mapped.length>=50;
     if(display.length===1)select(display[0]);
     else fit(mapped,national);
   }
@@ -362,7 +365,7 @@ export async function createMap(){
     for(;limit<end;limit++){
       const o=listItems[limit];
       html.push('<button class="map-row" type="button" data-index="'+limit+'"><span><strong>'+
-        esc(nameOf(o))+'</strong>'+precision(o.k)+'</span><small><b class="map-type-text">'+esc(typeOf(o))+'</b>'+esc(addressOf(o)||'주소 없음')+'</small></button>');
+        esc(nameOf(o))+'</strong>'+precision(o.k)+'</span><small>'+accountBadge(o.row)+'<b class="map-type-text">'+esc(typeOf(o))+'</b>'+esc(addressOf(o)||'주소 없음')+'</small></button>');
     }
     if(limit<listItems.length)html.push('<button class="map-more" type="button">더 보기</button>');
     list.insertAdjacentHTML('beforeend',html.join(''));
@@ -390,7 +393,7 @@ export async function createMap(){
     selected=o;map.closePopup();back.hidden=false;
     counter.textContent='선택한 거래처';
     const codes=splitMulti(val(o.row,'판매처')).join(' · ');
-    list.innerHTML='<div class="map-selected"><b class="map-type-text">'+esc(typeOf(o))+'</b>'+precision(o.k)+'<h3>'+esc(nameOf(o))+'</h3>'+
+    list.innerHTML='<div class="map-selected">'+accountBadge(o.row)+'<b class="map-type-text">'+esc(typeOf(o))+'</b>'+precision(o.k)+'<h3>'+esc(nameOf(o))+'</h3>'+
       '<small>판매처 '+esc(codes||'–')+'</small><p>'+esc(addressOf(o)||'주소 없음')+'</p>'+
       '<p class="map-note">'+descriptions[o.k]+'</p>'+
       '<div class="map-actions">'+mapLinks(o)+'<button type="button" data-detail>거래처 상세</button></div>'+
@@ -473,13 +476,17 @@ export async function createMap(){
   return {
     update(rows,requested,keepRegion){
       map.invalidateSize({pan:false,animate:false});
-      results=rows.map(row=>byRow.get(row));
+      results=rows.map(row=>{
+        const point=pointFor(row);
+        point.row=row;
+        return point;
+      });
       const p=keepRegion?province.value:'',d=keepRegion?district.value:'';
       selectOptions(province,results.map(o=>o.p),'시·도 전체',p);
       fillDistrict(d);
       if(!keepRegion)kind=-1;
       if(requested&&rows.includes(requested)){
-        stopEditing();group=null;renderTypes();selectKind();select(byRow.get(requested));
+        stopEditing();group=null;renderTypes();selectKind();select(pointFor(requested));
       }else resetView();
     }
   };

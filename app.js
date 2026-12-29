@@ -1,6 +1,8 @@
 const $=s=>document.querySelector(s);
 let H=[],R=[],I={},meta={},filtered=[],typeScope=[],searchIndex=[];
 let REL=[],REL_I={},relByBiz=new Map(),relByShip=new Map(),relShips=[];
+let fullView,defaultView,includeInactive=false,searchColumns=[];
+const statusFields=['includeInactive','mapIncludeInactive'];
 let sortState={key:null,dir:null};
 let renderedCount=0;
 const RENDER_CHUNK=100;
@@ -46,7 +48,7 @@ function setStatus(text,state=''){
   $('#loadStatus').textContent=text;
 }
 function enableControls(enabled){
-  ['q','clearBtn','typeFilter','modeFilter','channelFilter','officeFilter','staffFilter','saleCodeFilter','saleNameFilter','shipCodeFilter','shipNameFilter','resetFilters']
+  ['q','clearBtn','typeFilter','modeFilter','channelFilter','officeFilter','staffFilter','saleCodeFilter','saleNameFilter','shipCodeFilter','shipNameFilter','resetFilters',...statusFields]
     .forEach(id=>$('#'+id).disabled=!enabled);
 }
 function b64ToBytes(s){
@@ -178,9 +180,9 @@ function parseEmbeddedCsv(csvText,manifest){
     R.push(row);
   }
 
-  const searchColumns=['사업자번호','판매처','판매처명','실납처','실납처명','채널','채널명','사원명','영업담당','대표자명','사무소명','통합주소','CSO업체명','위탁재고관리처명','전화번호','팩스번호','휴대폰번호','이메일']
+  searchColumns=['사업자번호','판매처','판매처명','실납처','실납처명','채널','채널명','사원명','영업담당','대표자명','사무소명','통합주소','CSO업체명','위탁재고관리처명','전화번호','팩스번호','휴대폰번호','이메일']
     .map(k=>I[k]);
-  searchIndex=R.map(row=>searchColumns.map(i=>row[i]??'').join(' ').toLowerCase());
+  searchIndex=R.map(searchText);
 
   meta={
     sourceVersion:manifest.sha256,
@@ -193,6 +195,27 @@ function parseEmbeddedCsv(csvText,manifest){
     web_verified_count:Number(manifest.web_verified_count||0),
     derived_rule:'약국은 판매처명과 약국 채널을 함께 확인합니다. 온라인 지정이 없는 DW 채널은 오프라인입니다.'
   };
+}
+function searchText(row){
+  return searchColumns.map(i=>row[i]??'').join(' ').toLowerCase();
+}
+function useAccountView(include){
+  includeInactive=include;
+  const view=include?fullView:defaultView;
+  // Change the cached row set and its corresponding search/relationship
+  // indexes together. No data is reloaded when the checkbox changes.
+  ({rows:R,searchIndex,relByBiz,relShips}=view);
+  for(const id of statusFields)$('#'+id).checked=include;
+  const excluded=fullView.rows.length-defaultView.rows.length;
+  $('#statusScope').textContent=include
+    ?'원본 '+fmt(fullView.rows.length)+'곳 전체 대상'
+    :'원본 중 '+fmt(excluded)+'곳 제외';
+}
+function accountBadge(row){
+  const name=val(row,'판매처명'),status=AccountStatus.label(name);
+  if(!status)return '';
+  const text=name.includes(SEP)?'일부 '+status:status;
+  return '<span class="account-status">'+esc(text)+'</span>';
 }
 async function fetchEmbeddedDb(){
   setStatus('기본 DB 정보 확인 중','loading');
@@ -436,9 +459,9 @@ function setAccountTypes(types){
   field.value=value;
   field.dispatchEvent(new Event('change',{bubbles:true}));
 }
-function refreshCascadingFilters(query,fieldQueries=currentFieldQueries()){
+function refreshCascadingFilters(query,fieldQueries=currentFieldQueries(),keepSelections=false){
   let selections=currentSelections();
-  let changed=true,guard=0;
+  let changed=!keepSelections,guard=0;
   while(changed&&guard<6){
     changed=false;guard++;
     for(const f of FILTERS){
@@ -457,11 +480,12 @@ function refreshCascadingFilters(query,fieldQueries=currentFieldQueries()){
     const el=$('#'+f.id);
     const current=selections[f.id];
     const allowed=getAvailableValues(f,selections,query,fieldQueries);
-    if(optionLists.get(el)!==allowed||f.id==='typeFilter'){
+    if(optionLists.get(el)!==allowed||f.id==='typeFilter'||keepSelections){
       const options=document.createDocumentFragment();
       options.appendChild(new Option(f.label,''));
-      if(f.id==='typeFilter'&&current&&!allowed.includes(current)){
-        options.appendChild(new Option(AccountTypes.tokens(current).join(' + '),current));
+      if(current&&!allowed.includes(current)){
+        const label=f.id==='typeFilter'?AccountTypes.tokens(current).join(' + '):current;
+        options.appendChild(new Option(label,current));
       }
       for(const v of allowed){
         const label=f.id==='channelFilter' ? `${v} · ${meta.lookup?.[v]?.['채널명']||''}` : v;
@@ -492,10 +516,11 @@ function sortFiltered(){
 }
 function apply(event){
   clearTimeout(timer);
-  if(!R.length)return;
+  if(!fullView)return;
   const query=$('#q').value.trim().toLowerCase();
   const fieldQueries=currentFieldQueries();
-  refreshCascadingFilters(query,fieldQueries);
+  const statusChanged=statusFields.includes(event?.target?.id);
+  refreshCascadingFilters(query,fieldQueries,statusChanged);
   const selections=currentSelections();
   // Keep the rows matching everything except type for the map's alternative
   // type counts. A multi-type selection still returns each business once.
@@ -515,7 +540,7 @@ function apply(event){
   $('#tableWrap').scrollTop=0;
   renderNextChunk();
   updateSortMarks();
-  document.dispatchEvent(new CustomEvent('accounts:updated',{detail:{keepRegion:event?.target?.id==='typeFilter'}}));
+  document.dispatchEvent(new CustomEvent('accounts:updated',{detail:{statusChanged,keepRegion:statusChanged||event?.target?.id==='typeFilter'}}));
 }
 function multiDisplay(v){
   const arr=splitMulti(v);
@@ -526,7 +551,7 @@ function rowHtml(r,n){
   const saleCodes=splitMulti(val(r,'판매처'));
   return `
     <tr data-i="${n}">
-      <td><div class="name">${saleNames.slice(0,2).map(esc).join('<br>')||'-'}</div><div class="code">${saleCodes.slice(0,3).map(esc).join(' · ')} · 사업자 ${esc(val(r,'사업자번호'))}</div>
+      <td><div class="name">${saleNames.slice(0,2).map(esc).join('<br>')||'-'}</div>${accountBadge(r)}<div class="code">${saleCodes.slice(0,3).map(esc).join(' · ')} · 사업자 ${esc(val(r,'사업자번호'))}</div>
         <button class="locate-account" type="button" aria-label="${esc(saleNames[0]||'거래처')} 지도에서 보기">지도 보기</button></td>
       <td><strong>${multiDisplay(val(r,'채널'))}</strong><div class="code">${multiDisplay(val(r,'채널명'))}</div></td>
       <td>${splitMulti(val(r,'유형')).map(x=>`<span class="badge">${esc(x)}</span>`).join(' ')}</td>
@@ -541,7 +566,8 @@ function rowHtml(r,n){
 function renderNextChunk(){
   const tb=$('#rows');
   if(!filtered.length){
-    tb.innerHTML='<tr><td colspan="8" class="loading-cell">조회 결과가 없습니다.</td></tr>';
+    tb.innerHTML='<tr><td colspan="8" class="loading-cell">조회 결과가 없습니다.'+
+      (includeInactive?'':'<br><small>이전 거래처를 찾으려면 ‘폐업·미사용 포함’을 선택하세요.</small>')+'</td></tr>';
     return;
   }
   if(renderedCount>=filtered.length)return;
@@ -582,6 +608,7 @@ function showDetail(r){
     <div class="detail-head">
       <div class="channel">${esc(val(r,'사업자번호'))}</div>
       <h2>${esc(splitMulti(val(r,'판매처명'))[0]||'사업자 상세')}</h2>
+      ${accountBadge(r)}
       <div class="meta">${fmt(splitMulti(val(r,'판매처')).length)}개 판매처 · 실납처별 담당 관계 제공</div>
       <button class="locate-account" id="detailMapBtn" type="button">지도에서 보기</button>
     </div>
@@ -603,6 +630,9 @@ async function init(){
     if(baseResult.status==='rejected')throw baseResult.reason;
     if(relationResult.status==='fulfilled')Object.assign(meta,relationResult.value);
     else{console.error(relationResult.reason);meta.relation_error=relationResult.reason?.message||'실납처 관계 DB 로드 실패';}
+    fullView={rows:R,searchIndex,relByBiz,relShips};
+    defaultView=AccountStatus.defaultView(fullView,I,REL_I,searchText);
+    useAccountView(false);
     $('#rawCount').textContent=fmt(meta.original_record_count);
     $('#bizCount').textContent=fmt(meta.business_count);
     $('#sourceFile').textContent='261104 통합 마스터 DB';
@@ -627,11 +657,16 @@ $('#q').addEventListener('input',()=>{
   clearTimeout(timer); timer=setTimeout(apply,180);
 });
 FILTERS.forEach(f=>$('#'+f.id).addEventListener('change',apply));
+statusFields.forEach(id=>$('#'+id).addEventListener('change',event=>{
+  useAccountView(event.target.checked);
+  apply(event);
+}));
 FIELD_FILTERS.forEach(f=>$('#'+f.id).addEventListener('input',()=>{
   clearTimeout(timer); timer=setTimeout(apply,180);
 }));
 $('#clearBtn').onclick=()=>{$('#q').value='';apply();};
 $('#resetFilters').onclick=()=>{
+  useAccountView(false);
   FILTERS.forEach(f=>$('#'+f.id).value='');
   FIELD_FILTERS.forEach(f=>$('#'+f.id).value='');
   $('#q').value='';

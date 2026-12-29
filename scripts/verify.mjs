@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import {checkMap} from './check-map.mjs';
 import AccountTypes from '../account-types.js';
+import AccountStatus from '../account-status.js';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -138,5 +139,51 @@ assert.equal(AccountTypes.forChannels(['DW01'],lookup)('테스트제약'),'기�
 assert.equal(AccountTypes.forChannels(['DW27'],lookup)('테스트약국'),'간납');
 assert.ok(html.includes('id="mapTypes"')&&html.includes('id="mapMulti"'));
 ok('pharmacy, other, wholesale and mixed-type filters verified');
+// Exercise both the seller and linked ship-to views, including a business
+// with a mix of current and unused names. Verify the full source is unchanged.
+assert.ok(html.includes('id="includeInactive"')&&html.includes('id="mapIncludeInactive"'));
+assert.ok(html.includes('account-status.js?v='));
+for(const value of ['테스트-폐업','테스트(미 사 용)','테스트-폐업예정-폐업','테스트_미사용-폐업']){
+  assert.equal(AccountStatus.marked(value),true);
+}
+for(const value of ['테스트','테스트(폐업예정)','테스트-폐업 예정','테스트-대표자변경']){
+  assert.equal(AccountStatus.marked(value),false);
+}
+{
+  const i=Object.fromEntries(header.map((key,n)=>[key,n]));
+  i['통합주소']=header.length;
+  const relByBiz=new Map(),ships=new Map();
+  for(const row of relation.r){
+    const biz=row[relIdx['사업자번호']],name=row[relIdx['실납처명']],code=row[relIdx['실납처']];
+    if(biz){
+      if(!relByBiz.has(biz))relByBiz.set(biz,[]);
+      relByBiz.get(biz).push(row);
+    }
+    if(!name)continue;
+    const key=code+'|'+name;
+    if(!ships.has(key))ships.set(key,{code,name,rows:[]});
+    ships.get(key).rows.push(row);
+  }
+  const index=row=>['판매처명','실납처명','CSO업체명','위탁재고관리처명'].map(k=>row[i[k]]).join(' ');
+  const full={rows:dataRows,searchIndex:dataRows.map(index),relByBiz,relShips:[...ships.values()]};
+  const view=AccountStatus.defaultView(full,i,relIdx,index);
+  assert.equal(view.rows.length,55473);
+  assert.equal(view.searchIndex.length,view.rows.length);
+  assert.ok(!view.searchIndex.some(AccountStatus.marked));
+  assert.equal(view.rows.filter(row=>row[nameIndex].includes('폐업예정')).length,35);
+  assert.equal(view.rows.filter(row=>AccountTypes.matches(classifiers.get(row[channelIndex])(row[nameIndex]),'약국')).length,23530);
+  assert.equal(view.relShips.length,56608);
+  assert.ok(view.relShips.every(ship=>!AccountStatus.marked(ship.name)&&ship.rows.every(r=>!AccountStatus.marked(r[relIdx['판매처명']]))));
+  for(const links of view.relByBiz.values()){
+    assert.ok(links.every(r=>!AccountStatus.marked(r[relIdx['판매처명']])&&!AccountStatus.marked(r[relIdx['실납처명']])));
+  }
+  const mixed=view.rows.find(r=>r.original&&AccountStatus.marked(r.original[nameIndex]));
+  assert.ok(mixed&&!AccountStatus.marked(mixed[nameIndex])&&mixed[i['판매처']].split(' | ').length===3);
+  assert.ok(full.rows.includes(mixed.original));
+  assert.equal(full.rows.length,77025);
+  assert.equal(full.relShips.length,78294);
+  assert.equal(full.rows.filter(r=>AccountStatus.marked(r[nameIndex])).length,21553);
+  ok('account status filter and ship-to exclusions verified');
+}
 checkMap(root,dataRows,header,html);
 console.log('CUSTOMER DB HARNESS PASS');

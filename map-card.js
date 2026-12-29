@@ -20,14 +20,14 @@
   async function initialize(){
     message('거래처 위치를 불러오고 있습니다.');
     const [module]=await Promise.all([
-      import('./account-map.mjs?v=20261229-types1'),
+      import('./account-map.mjs?v=20261229-status1'),
       window.L||asset('script','vendor/leaflet/leaflet.js?v=1.9.4'),
       css||=asset('link','vendor/leaflet/leaflet.css?v=1.9.4').catch(err=>{css=null;throw err;})
     ]);
     return module.createMap();
   }
   function render(keepRegion=false){
-    if(body.hidden||!R.length||$('#q').disabled)return;
+    if(body.hidden||!fullView||$('#q').disabled)return;
     if(controller){
       status.hidden=true;content.hidden=false;
       controller.update(filtered,requested,keepRegion===true);
@@ -59,7 +59,7 @@
   function refresh(event){
     requested=null;
     const types=AccountTypes.tokens($('#typeFilter').value);
-    if(R.length)$('#mapSummary').textContent=(types.length?types.join(' + '):'조회')+' '+fmt(filtered.length)+'곳 · 판매처 기준';
+    if(fullView)$('#mapSummary').textContent=(types.length?types.join(' + '):'조회')+' '+fmt(filtered.length)+'곳 · 판매처 기준';
     render(event?.detail?.keepRegion);
   }
   toggle.onclick=()=>{
