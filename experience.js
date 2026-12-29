@@ -11,8 +11,10 @@
     saleNameFilter:'판매처명',shipCodeFilter:'실납처 코드',shipNameFilter:'실납처명'
   };
   const selectedFilterValues={
+    '약국':{field:'typeFilter',value:'약국'},
     '간납':{field:'typeFilter',value:'간납'},
     '종합도매':{field:'typeFilter',value:'종합'},
+    '기타':{field:'typeFilter',value:'기타'},
     '온라인':{field:'modeFilter',value:'온라인'}
   };
   const chipBar=$('activeFilters');
@@ -94,6 +96,7 @@
     });
   });
   renderActiveFilters();
+  document.addEventListener('accounts:updated',renderActiveFilters);
 
   navLinks.forEach(link=>{
     link.addEventListener('click',event=>{
@@ -178,7 +181,8 @@
       card.setAttribute('role','button');
       card.tabIndex=available?0:-1;
       card.dataset.kpiFilter=name;
-      card.setAttribute('aria-pressed',String(field?.value===spec.value));
+      const pressed=spec.field==='typeFilter'?AccountTypes.tokens(field.value).includes(spec.value):field.value===spec.value;
+      card.setAttribute('aria-pressed',String(pressed));
       card.setAttribute('aria-disabled',String(!available));
       card.title=name+' 거래처';
     });

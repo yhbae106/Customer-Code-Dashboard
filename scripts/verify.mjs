@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import {checkMap} from './check-map.mjs';
+import AccountTypes from '../account-types.js';
+import assert from 'node:assert/strict';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
@@ -107,5 +109,34 @@ if(!deploy.includes("data/customer-master.gz")||!deploy.includes("data/relations
 ok('runtime dependency and single-file database guards verified');
 
 if(process.exitCode)process.exit(process.exitCode);
+// Check account classification against independent criteria in the actual
+// master. Include businesses with mixed types and pharmacy-channel exceptions.
+const lookup=Object.fromEntries(manifest.guide.map(g=>[g['채널'],g]));
+const channelIndex=header.indexOf('채널'),nameIndex=header.indexOf('판매처명');
+const classifiers=new Map(),classified=[];
+for(const row of dataRows){
+  const key=row[channelIndex];
+  const codes=key.split(' | ');
+  if(!classifiers.has(key))classifiers.set(key,AccountTypes.forChannels(codes,lookup));
+  const actual=classifiers.get(key)(row[nameIndex]);
+  const original=new Set(codes.map(c=>lookup[c]?.['유형']||'기타'));
+  const pharmacy=original.has('기타')&&codes.some(c=>/^DW0[1-4]$/.test(c))&&row[nameIndex].replace(/\s/g,'').includes('약국');
+  assert.equal(AccountTypes.matches(actual,'약국'),pharmacy);
+  assert.equal(AccountTypes.matches(actual,'기타'),original.has('기타')&&!pharmacy);
+  for(const name of ['간납','종합'])assert.equal(AccountTypes.matches(actual,name),original.has(name));
+  classified.push(actual);
+}
+const typeCount=selection=>classified.filter(type=>AccountTypes.matches(type,selection)).length;
+assert.equal(typeCount('약국'),36950);
+assert.equal(typeCount('기타'),39486);
+assert.equal(typeCount('간납'),1329);
+assert.equal(typeCount('종합'),69);
+assert.equal(typeCount('간납 | 종합'),1354);
+assert.equal(typeCount('약국 | 간납'),38256);
+assert.equal(typeCount(''),dataRows.length);
+assert.equal(AccountTypes.forChannels(['DW01'],lookup)('테스트제약'),'기타');
+assert.equal(AccountTypes.forChannels(['DW27'],lookup)('테스트약국'),'간납');
+assert.ok(html.includes('id="mapTypes"')&&html.includes('id="mapMulti"'));
+ok('pharmacy, other, wholesale and mixed-type filters verified');
 checkMap(root,dataRows,header,html);
 console.log('CUSTOMER DB HARNESS PASS');

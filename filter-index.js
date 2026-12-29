@@ -16,7 +16,7 @@
    if(hasFieldQuery&&!rowMatchesFieldQueries(row,fieldQueries))continue;
    let missing;
    for(const item of active){
-    if(includesToken(val(row,item.key),selections[item.id]))continue;
+    if(rowHasFilterValue(row,item.key,selections[item.id]))continue;
     if(missing){missing=false;break;}
     missing=item;
    }

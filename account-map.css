@@ -24,6 +24,19 @@ td .locate-account{font-size:11px;padding:5px 9px}
 #mapBody :is(button,select),.map-actions a{background:var(--raised);color:var(--ink);font-size:12px;font-weight:600;cursor:pointer;border:1px solid var(--edge);border-radius:9px;min-height:36px;padding:7px 11px;text-decoration:none;min-width:0}
 #mapBody :is(button,select):disabled{opacity:.5;cursor:default}
 #mapBody :is(button,select):hover:not(:disabled),.map-actions a:hover{border-color:var(--accent);background:var(--tint)}
+.map-type-bar,#mapTypes,.map-multiple,#mapTypes button{display:flex;align-items:center}
+.map-type-bar{gap:10px 14px;flex-wrap:wrap;padding:0 0 12px;margin-bottom:12px;border-bottom:1px solid var(--stroke)}
+.map-type-bar>strong{font-size:13px}
+#mapTypes{gap:6px}
+#mapBody #mapTypes button{gap:8px;justify-content:center;background:var(--inset);color:var(--label);border:1px solid var(--edge);padding:8px 12px}
+#mapTypes button b{font-weight:650;color:var(--ink);font-variant-numeric:tabular-nums}
+#mapBody #mapTypes button:hover:not(:disabled){border-color:var(--mint);background:#192f30}
+#mapBody #mapTypes button[aria-pressed=true]{border-color:var(--mint);background:#1b403a;color:#e4fff8;box-shadow:inset 0 -2px 0 var(--mint)}
+#mapTypes button[aria-pressed=true] b{color:var(--mint)}
+.map-multiple{gap:6px;font-size:12px;min-height:36px;cursor:pointer;user-select:none}
+.map-multiple input{margin:0;accent-color:var(--mint);width:15px;height:15px}
+#mapTypeHelp{margin-left:auto;color:var(--muted);font-size:12px}
+.map-type-text{display:inline-block;font-size:11px;color:var(--accent);font-weight:650;line-height:1.5;margin-right:7px}
 .map-toolbar,.map-selectors,#mapKinds,.map-actions,.map-side-head,.map-help{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 .map-toolbar,.map-side-head,.map-help{justify-content:space-between}
 .map-toolbar{margin-bottom:13px;gap:10px}
@@ -89,7 +102,15 @@ td .locate-account{font-size:11px;padding:5px 9px}
 .map-help details[open]{width:100%}
 .map-help a{color:var(--ice)}
 .map-help p{margin:7px 0}
+@media(max-width:1070px){
+ #mapTypeHelp{display:none}
+}
 @media(max-width:850px){
+ .map-type-bar{gap:6px;margin:0 0 9px;padding-bottom:9px}
+ .map-multiple{margin-left:auto;min-height:30px}
+ #mapTypes{order:3;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));width:100%;gap:5px}
+ #mapBody #mapTypes button{flex-direction:column;gap:2px;min-height:48px;padding:5px 1px;font-size:12px;line-height:1.4}
+ #mapTypes button b{font-size:12px}
  .map-layout{grid-template-columns:minmax(0,1fr);gap:9px}
  .map-stage{height:clamp(392px,54vh,485px)}
  .map-side{height:auto;max-height:370px}
@@ -117,6 +138,10 @@ td .locate-account{font-size:11px;padding:5px 9px}
  #mapView .leaflet-control-zoom a{height:31px;width:34px;line-height:28px;border:0}
  #mapNotice{left:79px}
  .map-heading small{max-width:150px}
+}
+@media(max-width:365px){
+ #mapTypes{gap:3px}
+ #mapBody #mapTypes button,#mapTypes button b{font-size:11px}
 }
 #mapView .selected-pin{display:grid;place-items:center;border:3px solid #fff;border-radius:50%;background:var(--pin);box-shadow:0 0 0 4px #101c33,0 0 0 11px #3444643d;pointer-events:none}
 #mapView .selected-pin span{border-radius:50%;width:7px;height:7px;background:#14253f}

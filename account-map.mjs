@@ -10,6 +10,7 @@ const descriptions=[
 ];
 const el=id=>document.getElementById(id);
 const nameOf=o=>splitMulti(val(o.row,'판매처명'))[0]||'판매처';
+const typeOf=o=>o.types.join(' · ');
 const addressOf=o=>val(o.row,'통합주소');
 const coordsOf=o=>[o.y,o.x];
 const precision=k=>'<span class="location-kind kind-'+k+'">'+names[k]+'</span>';
@@ -130,34 +131,78 @@ export async function createMap(){
   }
   R.forEach((row,id)=>{
     const [p='',d='']=regions[coords[id*4+1]]||[];
-    const o={row,id,p,d};position(o);byRow.set(row,o);
+    const o={row,id,p,d,types:AccountTypes.tokens(val(row,'유형'))};position(o);byRow.set(row,o);
   });
   const layer=L.layerGroup().addTo(map);
   const province=el('mapProvince'),district=el('mapDistrict'),kinds=el('mapKinds');
+  const typeButtons=el('mapTypes'),multi=el('mapMulti'),typeField=el('typeFilter');
   const list=el('mapList'),counter=el('mapListCount'),back=el('mapBack'),empty=el('mapEmpty');
   let results=[],display=[],mapped=[],visible=[],listItems=[],selected=null,group=null;
   let kind=-1,limit=0,frame=0,editing=false,national=false,drawn=false;
   const focusZoom=o=>o.k===AREA?11:o.k===ROAD?15:17;
-  const selectOptions=(node,items,label)=>{
+  const selectOptions=(node,items,label,keep='')=>{
     const counts=new Map();
     for(const v of items)if(v)counts.set(v,(counts.get(v)||0)+1);
+    if(keep&&!counts.has(keep))counts.set(keep,0);
     node.replaceChildren(new Option(label,''),
       ...[...counts].sort(([a],[b])=>collator.compare(a,b)).map(([v,n])=>new Option(v+' · '+fmt(n),v)));
+    node.value=keep;
   };
-  function fillDistrict(){
+  function fillDistrict(keep=''){
     const rows=province.value?results.filter(o=>o.p===province.value):[];
-    selectOptions(district,rows.map(o=>o.d),'시·군·구 전체');
+    selectOptions(district,rows.map(o=>o.d),'시·군·구 전체',keep);
     district.disabled=!province.value;
   }
+  for(const type of ['',...AccountTypes.labels]){
+    const button=document.createElement('button');
+    button.type='button';
+    button.dataset.type=type;
+    button.append(type||'유형 전체',document.createElement('b'));
+    typeButtons.append(button);
+  }
+  function renderTypes(){
+    const p=province.value,d=district.value;
+    const selected=AccountTypes.tokens(typeField.value);
+    const counts=new Map();
+    let total=0;
+    for(const row of typeScope){
+      const o=byRow.get(row);
+      if((p&&p!==o.p)||(d&&d!==o.d))continue;
+      total++;
+      for(const type of o.types)counts.set(type,(counts.get(type)||0)+1);
+    }
+    for(const button of typeButtons.children){
+      const type=button.dataset.type;
+      const count=type?counts.get(type)||0:total;
+      const active=type?selected.includes(type):!selected.length;
+      button.setAttribute('aria-pressed',String(active));
+      button.disabled=!!type&&!count&&!active;
+      button.querySelector('b').textContent=fmt(count);
+    }
+    if(selected.length>1)multi.checked=true;
+  }
+  typeButtons.onclick=event=>{
+    const button=event.target.closest('button[data-type]');
+    if(!button||button.disabled)return;
+    const type=button.dataset.type;
+    const current=AccountTypes.tokens(typeField.value);
+    if(!type)setAccountTypes([]);
+    else if(multi.checked)setAccountTypes(current.includes(type)?current.filter(v=>v!==type):[...current,type]);
+    else setAccountTypes(current.length===1&&current[0]===type?[]:[type]);
+  };
+  multi.onchange=()=>{
+    const current=AccountTypes.tokens(typeField.value);
+    if(!multi.checked&&current.length>1)setAccountTypes(current.slice(-1));
+  };
+  el('resetFilters').addEventListener('click',()=>{multi.checked=false;});
   function selectKind(){
     const p=province.value,d=district.value;
     const subset=results.filter(o=>(!p||o.p===p)&&(!d||o.d===d));
     const counts=[0,0,0,0,0];
     for(const o of subset)counts[o.k]++;
-    if(!counts[kind])kind=-1;
-    kinds.innerHTML=[-1,BUILDING,ROAD,AREA,0,MANUAL].filter(k=>k!==MANUAL||counts[k]).map(k=>{
+    kinds.innerHTML=[-1,BUILDING,ROAD,AREA,0,MANUAL].filter(k=>k!==MANUAL||counts[k]||kind===k).map(k=>{
       const n=k<0?subset.length:counts[k];
-      return '<button type="button" class="kind-'+k+'" data-kind="'+k+'" aria-pressed="'+(kind===k)+'" '+(n?'':'disabled')+'>'+
+      return '<button type="button" class="kind-'+k+'" data-kind="'+k+'" aria-pressed="'+(kind===k)+'" '+(n||k===kind||k===-1?'':'disabled')+'>'+
         (k<0?'전체':names[k])+' <b>'+fmt(n)+'</b></button>';
     }).join('');
     display=kind<0?subset:subset.filter(o=>o.k===kind);
@@ -179,9 +224,10 @@ export async function createMap(){
     }
     scheduleDraw();
   }
-  function resetView(){
+  function resetView(updateTypes=true){
     stopEditing();
     selected=null;group=null;map.closePopup();
+    if(updateTypes)renderTypes();
     selectKind();
     const provinces=new Set(mapped.map(o=>o.p));
     national=provinces.size>=6&&mapped.length>=60;
@@ -197,7 +243,7 @@ export async function createMap(){
     const button=event.target.closest('[data-kind]');
     if(!button)return;
     const next=Number(button.dataset.kind);
-    kind=kind===next?-1:next;resetView();
+    kind=kind===next?-1:next;resetView(false);
   };
   el('mapReset').onclick=reset;
 
@@ -265,7 +311,7 @@ export async function createMap(){
         const center=map.unproject([g.x/scale,g.y/scale],0);
         marker(center,'cluster-pin kind-'+k,'<b>'+fmt(n)+'</b>',fmt(n)+'곳 조회',()=>zoomGroup(points),[size,size]);
       }else{
-        marker(coordsOf(o),'single-pin kind-'+o.k,'<span></span>',nameOf(o)+' · '+names[o.k],()=>select(o),[30,30]);
+        marker(coordsOf(o),'single-pin kind-'+o.k,'<span></span>',nameOf(o)+' · '+typeOf(o)+' · '+names[o.k],()=>select(o),[30,30]);
       }
     }
   }
@@ -316,7 +362,7 @@ export async function createMap(){
     for(;limit<end;limit++){
       const o=listItems[limit];
       html.push('<button class="map-row" type="button" data-index="'+limit+'"><span><strong>'+
-        esc(nameOf(o))+'</strong>'+precision(o.k)+'</span><small>'+esc(addressOf(o)||'주소 없음')+'</small></button>');
+        esc(nameOf(o))+'</strong>'+precision(o.k)+'</span><small><b class="map-type-text">'+esc(typeOf(o))+'</b>'+esc(addressOf(o)||'주소 없음')+'</small></button>');
     }
     if(limit<listItems.length)html.push('<button class="map-more" type="button">더 보기</button>');
     list.insertAdjacentHTML('beforeend',html.join(''));
@@ -344,7 +390,7 @@ export async function createMap(){
     selected=o;map.closePopup();back.hidden=false;
     counter.textContent='선택한 거래처';
     const codes=splitMulti(val(o.row,'판매처')).join(' · ');
-    list.innerHTML='<div class="map-selected">'+precision(o.k)+'<h3>'+esc(nameOf(o))+'</h3>'+
+    list.innerHTML='<div class="map-selected"><b class="map-type-text">'+esc(typeOf(o))+'</b>'+precision(o.k)+'<h3>'+esc(nameOf(o))+'</h3>'+
       '<small>판매처 '+esc(codes||'–')+'</small><p>'+esc(addressOf(o)||'주소 없음')+'</p>'+
       '<p class="map-note">'+descriptions[o.k]+'</p>'+
       '<div class="map-actions">'+mapLinks(o)+'<button type="button" data-detail>거래처 상세</button></div>'+
@@ -354,7 +400,7 @@ export async function createMap(){
     if(o.k){
       map.setView(coordsOf(o),focusZoom(o),{animate:false});
       L.popup({closeButton:false,autoPan:false,offset:[0,-16],maxWidth:Math.min(255,map.getSize().x-72)})
-        .setLatLng(coordsOf(o)).setContent('<b>'+esc(nameOf(o))+'</b><br>'+names[o.k]+' · '+esc(streetAddress(addressOf(o))||o.d)).openOn(map);
+        .setLatLng(coordsOf(o)).setContent('<b>'+esc(nameOf(o))+'</b> <span class="map-type-text">'+esc(typeOf(o))+'</span><br>'+names[o.k]+' · '+esc(streetAddress(addressOf(o))||o.d)).openOn(map);
     }else{
       empty.hidden=false;empty.textContent=descriptions[0];
     }
@@ -425,13 +471,15 @@ export async function createMap(){
   el('mapCancel').onclick=()=>{stopEditing();notice.hidden=true;select(selected);};
 
   return {
-    update(rows,requested){
+    update(rows,requested,keepRegion){
       map.invalidateSize({pan:false,animate:false});
       results=rows.map(row=>byRow.get(row));
-      selectOptions(province,results.map(o=>o.p),'시·도 전체');
-      fillDistrict();kind=-1;
+      const p=keepRegion?province.value:'',d=keepRegion?district.value:'';
+      selectOptions(province,results.map(o=>o.p),'시·도 전체',p);
+      fillDistrict(d);
+      if(!keepRegion)kind=-1;
       if(requested&&rows.includes(requested)){
-        stopEditing();group=null;selectKind();select(byRow.get(requested));
+        stopEditing();group=null;renderTypes();selectKind();select(byRow.get(requested));
       }else resetView();
     }
   };

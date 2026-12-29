@@ -1,5 +1,5 @@
 const $=s=>document.querySelector(s);
-let H=[],R=[],I={},meta={},filtered=[],searchIndex=[];
+let H=[],R=[],I={},meta={},filtered=[],typeScope=[],searchIndex=[];
 let REL=[],REL_I={},relByBiz=new Map(),relByShip=new Map(),relShips=[];
 let sortState={key:null,dir:null};
 let renderedCount=0;
@@ -118,9 +118,6 @@ function modeForChannel(ch,lookup){
   if(ch.startsWith('DW'))return '오프라인';
   return '기타';
 }
-function typeForChannel(ch,lookup){
-  return clean(lookup[ch]?.['유형'])||'기타';
-}
 function parseCsvRows(text){
   const rows=[];let row=[],field='',quoted=false;
   for(let i=0;i<text.length;i++){
@@ -173,11 +170,11 @@ function parseEmbeddedCsv(csvText,manifest){
     let derived=classifications.get(channel);
     if(!derived){
       const channels=splitMulti(channel);
-      derived=[joinUnique(channels.map(ch=>typeForChannel(ch,lookup)))||'기타',
-               joinUnique(channels.map(ch=>modeForChannel(ch,lookup)))||'기타'];
+      derived={classify:AccountTypes.forChannels(channels,lookup),
+               mode:joinUnique(channels.map(ch=>modeForChannel(ch,lookup)))||'기타'};
       classifications.set(channel,derived);
     }
-    row.push(...derived,[row[idx['주소']],row[idx['상세주소']]].filter(Boolean).join(' '));
+    row.push(derived.classify(row[idx['판매처명']]),derived.mode,[row[idx['주소']],row[idx['상세주소']]].filter(Boolean).join(' '));
     R.push(row);
   }
 
@@ -194,7 +191,7 @@ function parseEmbeddedCsv(csvText,manifest){
     guide:manifest.guide||[],
     contact_coverage:manifest.contact_coverage||{},
     web_verified_count:Number(manifest.web_verified_count||0),
-    derived_rule:'조견표 유형/온라인 지정값을 우선 적용하고, 온라인 지정이 없는 DW 채널은 오프라인으로 분류'
+    derived_rule:'약국은 판매처명과 약국 채널을 함께 확인합니다. 온라인 지정이 없는 DW 채널은 오프라인입니다.'
   };
 }
 async function fetchEmbeddedDb(){
@@ -344,7 +341,7 @@ function renderGuide(){
   const items=Object.entries(meta.lookup||{});
   $('#guide').innerHTML=items.map(([ch,x])=>`
     <div class="guide-card">
-      <div class="g1"><strong>${esc(ch)} · ${esc(x['채널명'])}</strong><span class="badge">${esc(x['유형']||'기타')}</span></div>
+      <div class="g1"><strong>${esc(ch)} · ${esc(x['채널명'])}</strong><span class="badge">${esc(x['유형']||(AccountTypes.pharmacyChannel(ch)?'약국 / 기타':'기타'))}</span></div>
       <div class="g2">${esc(x['온/오프라인']||modeForChannel(ch,meta.lookup))}</div>
       <div class="g3">${esc(x['비고']||'비고 없음')}</div>
     </div>
@@ -374,8 +371,8 @@ function renderKpis(rows=R){
     ['전체 레코드',meta.original_record_count,'원본 행 기준','accent'],
     ['판매처 코드',uniqueTokenCount(rows,'판매처'),'현재 조건 · 고유 판매처',''],
     ['사업자번호',rows.length,'현재 조건 · 고유 사업자',''],
-    ['간납',businessCount(rows,r=>includesToken(val(r,'유형'),'간납')),'고유 사업자 기준',''],
-    ['종합도매',businessCount(rows,r=>includesToken(val(r,'유형'),'종합')),'고유 사업자 기준',''],
+    ...AccountTypes.labels.map(type=>[type==='종합'?'종합도매':type,
+      businessCount(rows,r=>AccountTypes.matches(val(r,'유형'),type)),'고유 사업자 기준','']),
     ['온라인',businessCount(rows,r=>includesToken(val(r,'영업방식'),'온라인')),'고유 사업자 기준','']
   ];
   $('#kpis').innerHTML=cards.map(c=>`
@@ -394,6 +391,7 @@ function currentFieldQueries(){
   return Object.fromEntries(FIELD_FILTERS.map(f=>[f.id,clean($('#'+f.id)?.value).toLowerCase()]));
 }
 function rowHasFilterValue(r,key,target){
+  if(key==='유형')return AccountTypes.matches(val(r,key),target);
   return includesToken(val(r,key),target);
 }
 function rowMatchesFieldQueries(r,fieldQueries){
@@ -428,17 +426,29 @@ function getAvailableValues(filter,selections,query,fieldQueries=currentFieldQue
   }
   return [...set].sort(collator.compare);
 }
+// The map and the search panel share one type selection. A combination is a
+// temporary option in the existing single-select, removable like any other.
+function setAccountTypes(types){
+  const field=$('#typeFilter'),value=types.join(SEP);
+  if(types.length&&!Array.from(field.options).some(option=>option.value===value)){
+    field.add(new Option(types.join(' + '),value));
+  }
+  field.value=value;
+  field.dispatchEvent(new Event('change',{bubbles:true}));
+}
 function refreshCascadingFilters(query,fieldQueries=currentFieldQueries()){
   let selections=currentSelections();
   let changed=true,guard=0;
   while(changed&&guard<6){
     changed=false;guard++;
     for(const f of FILTERS){
-      const allowed=getAvailableValues(f,selections,query,fieldQueries);
+      // A text search with no matches must not silently widen a chosen type.
+      if(f.id==='typeFilter')continue;
       const current=selections[f.id];
-      if(current&&!allowed.includes(current)){
+      if(!current)continue;
+      const allowed=getAvailableValues(f,selections,query,fieldQueries);
+      if(!allowed.includes(current)){
         selections[f.id]='';
-        $('#'+f.id).value='';
         changed=true;
       }
     }
@@ -447,9 +457,12 @@ function refreshCascadingFilters(query,fieldQueries=currentFieldQueries()){
     const el=$('#'+f.id);
     const current=selections[f.id];
     const allowed=getAvailableValues(f,selections,query,fieldQueries);
-    if(optionLists.get(el)!==allowed){
+    if(optionLists.get(el)!==allowed||f.id==='typeFilter'){
       const options=document.createDocumentFragment();
       options.appendChild(new Option(f.label,''));
+      if(f.id==='typeFilter'&&current&&!allowed.includes(current)){
+        options.appendChild(new Option(AccountTypes.tokens(current).join(' + '),current));
+      }
       for(const v of allowed){
         const label=f.id==='channelFilter' ? `${v} · ${meta.lookup?.[v]?.['채널명']||''}` : v;
         options.appendChild(new Option(label,v));
@@ -477,19 +490,22 @@ function sortFiltered(){
   const k=sortState.key;
   filtered.sort((a,b)=>collator.compare(clean(val(a,k)),clean(val(b,k)))*dir);
 }
-function apply(){
+function apply(event){
   clearTimeout(timer);
   if(!R.length)return;
   const query=$('#q').value.trim().toLowerCase();
   const fieldQueries=currentFieldQueries();
   refreshCascadingFilters(query,fieldQueries);
   const selections=currentSelections();
-  const unrestricted=!query&&!Object.values(fieldQueries).some(Boolean)&&!Object.values(selections).some(Boolean);
-  if(unrestricted)filtered=R.slice();
+  // Keep the rows matching everything except type for the map's alternative
+  // type counts. A multi-type selection still returns each business once.
+  const unrestricted=!query&&!Object.values(fieldQueries).some(Boolean)&&!FILTERS.some(f=>f.id!=='typeFilter'&&selections[f.id]);
+  if(unrestricted)typeScope=R;
   else{
-    filtered=[];
-    for(let i=0;i<R.length;i++)if(matchesRow(R[i],i,selections,null,query,fieldQueries))filtered.push(R[i]);
+    typeScope=[];
+    for(let i=0;i<R.length;i++)if(matchesRow(R[i],i,selections,'typeFilter',query,fieldQueries))typeScope.push(R[i]);
   }
+  filtered=selections.typeFilter?typeScope.filter(r=>rowHasFilterValue(r,'유형',selections.typeFilter)):typeScope.slice();
   renderShiptoMatches(fieldQueries.shipNameFilter||fieldQueries.shipCodeFilter||query);
   sortFiltered();
   renderKpis(filtered);
@@ -499,7 +515,7 @@ function apply(){
   $('#tableWrap').scrollTop=0;
   renderNextChunk();
   updateSortMarks();
-  document.dispatchEvent(new Event('accounts:updated'));
+  document.dispatchEvent(new CustomEvent('accounts:updated',{detail:{keepRegion:event?.target?.id==='typeFilter'}}));
 }
 function multiDisplay(v){
   const arr=splitMulti(v);
@@ -555,7 +571,7 @@ function requestMap(row){
 }
 function showDetail(r){
   const groups=[
-    ['기본 정보',['사업자번호','판매처','판매처명','대표자명']],
+    ['기본 정보',['사업자번호','판매처','판매처명','대표자명','유형','영업방식']],
     ['연락처',['전화번호','휴대폰번호','팩스번호','이메일','연락처출처','연락처출처URL']],
     ['주소',['주소','상세주소','통합주소']],
     ['관리 정보',['위탁재고관리처','위탁재고관리처명','CSO업체','CSO업체명','가격그룹','기준회전일','약정회전일','예외회전일','수금할인 그룹','유효시작일']],
