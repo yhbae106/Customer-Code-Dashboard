@@ -18,26 +18,58 @@
     '온라인':{field:'modeFilter',value:'온라인'}
   };
   const chipBar=$('activeFilters');
-  const rows=$('rows');
-  const results=$('tableWrap');
-  const detail=$('detailPanel');
   const kpis=$('kpis');
-  const emptyDetail=detail?detail.innerHTML:'';
+  const filterToggle=$('filterToggle');
+  const narrow=matchMedia('(max-width: 760px)');
+  const themeToggle=$('themeToggle');
+  const db=$('dbInfo');
   const reducedMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
 
   function scrollToElement(el){
     if(el)el.scrollIntoView({behavior:reducedMotion.matches?'auto':'smooth',block:'start'});
   }
-  function clearDetail(){
-    if(!results||!detail)return;
-    results.querySelectorAll('tr.is-selected').forEach(row=>row.classList.remove('is-selected'));
-    if(detail.classList.contains('has-selection')){
-      detail.innerHTML=emptyDetail;
-      detail.classList.remove('has-selection');
-    }
+  function updateTheme(dark){
+    document.documentElement.dataset.theme=dark?'dark':'light';
+    themeToggle.setAttribute('aria-pressed',String(dark));
+    themeToggle.title=dark?'밝은 화면으로 전환':'어두운 화면으로 전환';
   }
+  updateTheme(document.documentElement.dataset.theme==='dark');
+  themeToggle.addEventListener('click',()=>{
+    updateTheme(document.documentElement.dataset.theme!=='dark');
+    try{localStorage.setItem('customer-code:theme',document.documentElement.dataset.theme);}catch{}
+  });
+  document.addEventListener('click',event=>{
+    if(db.open&&!db.contains(event.target))db.open=false;
+  });
+  db.addEventListener('focusout',event=>{
+    if(event.relatedTarget&&!db.contains(event.relatedTarget))db.open=false;
+  });
+
+  // Desktop keeps the five common selectors visible. Phones show all
+  // filters together, and active filter chips remain visible when closed.
+  function setFilterOpen(open){
+    filterToggle.setAttribute('aria-expanded',String(open));
+    $('filterOptions').classList.toggle('expanded',open);
+    filterToggle.querySelector('span').textContent=open?'접기':narrow.matches?'필터':'코드·명칭';
+  }
+  function adaptSearch(){
+    $('q').placeholder=narrow.matches?'판매처명, 사업자번호, 연락처 검색':'판매처명, 사업자번호, 실납처, 담당자, 전화번호, 주소 검색';
+    setFilterOpen(filterToggle.getAttribute('aria-expanded')==='true');
+  }
+  adaptSearch();
+  narrow.addEventListener('change',adaptSearch);
+  filterToggle.addEventListener('click',()=>setFilterOpen(filterToggle.getAttribute('aria-expanded')!=='true'));
+  $('accountSearch').addEventListener('keydown',event=>{
+    if(event.key==='Enter'&&!event.isComposing&&event.target.type==='search'&&!$('q').disabled){
+      event.preventDefault();
+      apply();
+      event.target.blur();
+      scrollToElement(!$('shiptoPanel').hidden&&$('shiptoPanel').open?$('shiptoPanel'):$('accountResults'));
+    }
+  });
+
   function renderActiveFilters(){
-    if(!chipBar)return;
+    for(const id of searchIds)$(id).classList.toggle('applied',!!$(id).value);
     const active=searchIds.map(id=>{
       const el=$(id);
       if(!el||!el.value)return null;
@@ -59,6 +91,7 @@
       button.className='active-filter-chip';
       button.dataset.clearFilter=entry.id;
       button.title=entry.label+' 해제';
+      button.setAttribute('aria-label',button.title);
       const name=document.createElement('span');
       name.textContent=entry.label;
       const x=document.createElement('b');
@@ -77,39 +110,62 @@
     if(!field)return;
     field.value='';
     field.dispatchEvent(new Event(field.tagName==='SELECT'?'change':'input',{bubbles:true}));
-    renderActiveFilters();
+    (chipBar.querySelector('button')||$('q')).focus({preventScroll:true});
   });
 
+  // Text fields debounce the actual query, so only their chips need an
+  // immediate update. Selects and resets synchronously emit accounts:updated.
   for(const id of searchIds){
-    const el=$(id);
-    if(!el)continue;
-    const inputEvent=el.tagName==='SELECT'?'change':'input';
-    el.addEventListener(inputEvent,()=>{
-      clearDetail();
-      renderActiveFilters();
+    if($(id).type==='search')$(id).addEventListener('input',renderActiveFilters);
+  }
+  renderActiveFilters();
+  document.addEventListener('accounts:updated',renderActiveFilters);
+
+  function activateNav(link){
+    if(link.getAttribute('aria-current')==='location')return;
+    navLinks.forEach(node=>{
+      node.classList.toggle('is-active',node===link);
+      if(node===link)node.setAttribute('aria-current','location');
+      else node.removeAttribute('aria-current');
     });
   }
-  ['clearBtn','resetFilters'].forEach(id=>{
-    $(id)?.addEventListener('click',()=>{
-      clearDetail();
-      queueMicrotask(renderActiveFilters);
+  activateNav(navLinks[0]);
+  document.addEventListener('account:map-visibility',event=>activateNav(navLinks[event.detail?1:0]));
+  let navFrame=0;
+  // Keep the sticky desktop navigation aligned with manual scrolling.
+  window.addEventListener('scroll',()=>{
+    if(narrow.matches||navFrame)return;
+    navFrame=requestAnimationFrame(()=>{
+      navFrame=0;
+      const line=Math.max(140,innerHeight*.33);
+      const reachedEnd=scrollY+innerHeight>=document.documentElement.scrollHeight-2;
+      const at=(id)=>$(id).getBoundingClientRect().top<=line;
+      if(at('guidePanel')&&$('guideDisclosure').open)activateNav(navLinks[4]);
+      else if(at('catalogPanel')||reachedEnd)activateNav(navLinks[2]);
+      else if(!$('mapBody').hidden&&at('accountMap')&&!at('accountResults'))activateNav(navLinks[1]);
+      else if(at('accountResults')||!document.activeElement?.id.startsWith('ship'))activateNav(navLinks[0]);
     });
+  },{passive:true});
+  function focusSearch(id){
+    if(id==='shipNameFilter')setFilterOpen(true);
+    if(location.hash)history.replaceState(null,'',location.pathname+location.search);
+    const field=$(id);
+    scrollToElement($('accountSearch'));
+    if(!field.disabled)field.focus({preventScroll:true});
+  }
+  document.querySelector('.back-search').addEventListener('click',event=>{
+    event.preventDefault();
+    activateNav(navLinks[0]);
+    focusSearch('q');
   });
-  renderActiveFilters();
-  document.addEventListener('accounts:updated',event=>{
-    if(event.detail?.statusChanged)clearDetail();
-    renderActiveFilters();
-  });
-
+  if(location.hash==='#guidePanel')$('guideDisclosure').open=true;
   navLinks.forEach(link=>{
     link.addEventListener('click',event=>{
-      navLinks.forEach(node=>node.classList.toggle('is-active',node===link));
+      activateNav(link);
       const focusId=link.dataset.focus;
       if(focusId){
         event.preventDefault();
-        scrollToElement($('accountSearch'));
-        const field=$(focusId);
-        if(field&&!field.disabled)requestAnimationFrame(()=>field.focus({preventScroll:true}));
+        focusSearch(focusId);
       }
       if(link.hash==='#guidePanel'){
         const guide=$('guideDisclosure');
@@ -118,52 +174,17 @@
     });
   });
 
-  function decorateRow(row){
-    if(!row.matches?.('tr[data-i]')||row.dataset.accessible)return;
-    row.dataset.accessible='1';
-    row.setAttribute('role','button');
-    row.tabIndex=0;
-    const name=row.querySelector('td .name')?.textContent?.trim()||'거래처';
-    row.setAttribute('aria-label',name+' 상세 정보');
-  }
-  if(rows){
-    rows.querySelectorAll('tr[data-i]').forEach(decorateRow);
-    new MutationObserver(mutations=>{
-      for(const mutation of mutations){
-        for(const node of mutation.addedNodes){
-          if(node.nodeType!==1)continue;
-          decorateRow(node);
-          node.querySelectorAll?.('tr[data-i]').forEach(decorateRow);
-        }
-      }
-    }).observe(rows,{childList:true});
-  }
-
-  results?.addEventListener('keydown',event=>{
-    const row=event.target.closest('tr[data-i]');
-    if(!row||event.target!==row)return;
-    if(event.key==='Enter'||event.key===' '){
-      event.preventDefault();
-      row.click();
-    }
+  $('accountSearch').addEventListener('focusin',event=>{
+    const id=event.target.id;
+    if(searchIds.includes(id))activateNav(id.startsWith('ship')?navLinks[3]:navLinks[0]);
   });
-  results?.addEventListener('click',event=>{
-    const row=event.target.closest('tr[data-i]');
-    if(!row)return;
-    results.querySelectorAll('tr.is-selected').forEach(active=>{
-      if(active!==row)active.classList.remove('is-selected');
-    });
-    row.classList.add('is-selected');
-    detail.classList.add('has-selection');
-    if(window.matchMedia('(max-width:900px)').matches){
-      requestAnimationFrame(()=>scrollToElement(detail));
-    }
-  });
+  $('catalogPanel').addEventListener('focusin',()=>activateNav(navLinks[2]));
+  $('accountMap').addEventListener('focusin',event=>{if(event.target.id!=='mapToggle')activateNav(navLinks[1]);});
+  $('guidePanel').addEventListener('focusin',()=>activateNav(navLinks[4]));
 
   document.querySelectorAll('th.sortable').forEach(th=>{
     th.tabIndex=0;
-    th.setAttribute('role','button');
-    th.setAttribute('aria-label',th.textContent.trim()+' 정렬');
+    th.setAttribute('aria-label',th.firstChild.textContent.trim()+' 정렬');
     th.addEventListener('keydown',event=>{
       if(event.key==='Enter'||event.key===' '){
         event.preventDefault();
@@ -199,7 +220,11 @@
     if(!field)return;
     field.value=field.value===spec.value?'':spec.value;
     field.dispatchEvent(new Event('change',{bubbles:true}));
-    scrollToElement($('accountResults'));
+    const next=kpis.querySelector('[data-kpi-filter="'+card.dataset.kpiFilter+'"]');
+    next?.focus({preventScroll:true});
+    if($('mapBody').hidden){
+      if($('accountResults').getBoundingClientRect().top>innerHeight-145)scrollToElement($('accountResults'));
+    }else scrollToElement($('accountMap'));
   }
   kpis?.addEventListener('click',event=>{
     const card=event.target.closest('.kpi-clickable');
@@ -215,6 +240,12 @@
   });
 
   document.addEventListener('keydown',event=>{
+    if($('detailPanel').open||event.isComposing)return;
+    if(event.key==='Escape'&&db.open){db.open=false;db.querySelector('summary').focus();return;}
+    if(event.key==='/'&&!event.ctrlKey&&!event.altKey&&!event.metaKey&&!event.target.matches('input,select,textarea,[contenteditable]')){
+      event.preventDefault();
+      focusSearch('q');
+    }
     if(event.key==='Escape'&&document.activeElement?.id==='q'&&$('q').value){
       $('q').value='';
       $('q').dispatchEvent(new Event('input',{bubbles:true}));

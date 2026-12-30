@@ -424,12 +424,7 @@ export async function createMap(){
       select(listItems[Number(btn.dataset.index)]);
       if(matchMedia('(max-width: 850px)').matches)el('mapView').scrollIntoView({block:'center'});
     }else if(btn.matches('[data-detail]')){
-      showDetail(selected.row);
-      el('detailPanel').classList.add('has-selection');
-      for(const row of el('rows').querySelectorAll('tr[data-i]')){
-        row.classList.toggle('is-selected',filtered[row.dataset.i]===selected.row);
-      }
-      el('detailPanel').scrollIntoView({block:'start'});
+      showDetail(selected.row,btn);
     }else if(btn.matches('[data-edit]'))startEditing();
     else if(btn.matches('[data-undo]'))storePin(null);
   };

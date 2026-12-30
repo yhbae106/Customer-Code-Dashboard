@@ -20,7 +20,7 @@
   async function initialize(){
     message('거래처 위치를 불러오고 있습니다.');
     const [module]=await Promise.all([
-      import('./account-map.mjs?v=20261229-status1'),
+      import('./account-map.mjs?v=20261230-ui1'),
       window.L||asset('script','vendor/leaflet/leaflet.js?v=1.9.4'),
       css||=asset('link','vendor/leaflet/leaflet.css?v=1.9.4').catch(err=>{css=null;throw err;})
     ]);
@@ -52,7 +52,7 @@
     body.hidden=false;
     toggle.setAttribute('aria-expanded','true');
     $('#mapToggleLabel').textContent='접기';
-    document.querySelectorAll('.feature-link').forEach(el=>el.classList.toggle('is-active',el===nav));
+    document.dispatchEvent(new CustomEvent('account:map-visibility',{detail:true}));
     render();
     scroll();
   }
@@ -67,8 +67,7 @@
     body.hidden=true;
     toggle.setAttribute('aria-expanded','false');
     $('#mapToggleLabel').textContent='지도 열기';
-    nav.classList.remove('is-active');
-    $('.feature-link').classList.add('is-active');
+    document.dispatchEvent(new CustomEvent('account:map-visibility',{detail:false}));
     if(location.hash==='#accountMap')history.replaceState(null,'',location.pathname+location.search);
   };
   nav.addEventListener('click',event=>{event.preventDefault();open();});

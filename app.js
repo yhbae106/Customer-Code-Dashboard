@@ -5,12 +5,13 @@ let fullView,defaultView,includeInactive=false,searchColumns=[];
 const statusFields=['includeInactive','mapIncludeInactive'];
 let sortState={key:null,dir:null};
 let renderedCount=0;
+let resultQuery='',resultFields={},resultSelections={};
 const RENDER_CHUNK=100;
 const SEP=' | ';
 
 const FILTERS=[
   {id:'typeFilter',key:'유형',label:'유형 전체'},
-  {id:'modeFilter',key:'영업방식',label:'온라인/오프라인 전체'},
+  {id:'modeFilter',key:'영업방식',label:'영업방식 전체'},
   {id:'channelFilter',key:'채널',label:'채널 전체'},
   {id:'officeFilter',key:'사무소명',label:'사무소 전체'},
   {id:'staffFilter',key:'사원명',label:'영업담당 전체'}
@@ -45,7 +46,10 @@ function includesToken(v,target){
 function setStatus(text,state=''){
   const el=$('.status');
   el.className='status '+state;
-  $('#loadStatus').textContent=text;
+  const loading=state==='loading';
+  $('#loadStatus').textContent=loading?'DB 연결 중':text;
+  if(loading)$('#dataGuide').textContent=text;
+  $('#accountSearch').setAttribute('aria-busy',String(loading));
 }
 function enableControls(enabled){
   ['q','clearBtn','typeFilter','modeFilter','channelFilter','officeFilter','staffFilter','saleCodeFilter','saleNameFilter','shipCodeFilter','shipNameFilter','resetFilters',...statusFields]
@@ -307,8 +311,12 @@ function renderShiptoMatches(query){
   const all=relShips.filter(g=>g.name.toLowerCase().includes(q)||g.code.toLowerCase().includes(q));
   if(!all.length){panel.hidden=true;body.innerHTML='';return;}
   const matches=all.slice(0,20);
+  const explicit=!!(resultFields.shipNameFilter||resultFields.shipCodeFilter);
+  // A broad text search should not push the actual sellers below the fold.
+  if(panel.hidden||panel.dataset.explicit!==String(explicit))panel.open=explicit;
+  panel.dataset.explicit=String(explicit);
   panel.hidden=false;
-  count.textContent=`${fmt(all.length)}개 실납처 매칭`;
+  count.textContent=fmt(all.length)+'개'+(all.length>matches.length?' · 상위 '+matches.length+'개 표시':'');
   body.innerHTML=matches.map(g=>{
     const open=matches.length<=3?' open':'';
     const ass=assignmentGroups(g.rows);
@@ -321,7 +329,7 @@ function renderShiptoMatches(query){
 function relationSummaryForBusiness(r){
   const biz=clean(val(r,'사업자번호')),rels=relByBiz.get(biz)||[];
   if(!rels.length)return '<span class="muted">관계정보 없음</span>';
-  const q=clean($('#shipNameFilter')?.value||$('#shipCodeFilter')?.value||$('#q')?.value).toLowerCase();
+  const q=resultFields.shipNameFilter||resultFields.shipCodeFilter||resultQuery;
   const matched=q?rels.filter(x=>relVal(x,'실납처명').toLowerCase().includes(q)||relVal(x,'실납처').toLowerCase().includes(q)):[];
   const use=matched.length?matched:rels;
   const shipMap=new Map();
@@ -331,10 +339,10 @@ function relationSummaryForBusiness(r){
     shipMap.get(k).rows.push(x);
   }
   const ships=[...shipMap.values()];
-  if(!matched.length)return `<div class="relation-count">실납처 ${fmt(ships.length)}개</div><div class="code">채널별 담당 관계 ›</div>`;
+  if(!matched.length)return `<span class="relation-count">실납처 ${fmt(ships.length)}개</span>`;
   const g=ships[0],ass=assignmentGroups(g.rows);
-  const brief=ass.slice(0,3).map(a=>`${esc(a.channel)} · ${esc(a.staff||'-')}`).join('<br>');
-  return `<div class="name">${esc(g.name)}</div><div class="code">${brief}${ass.length>3?`<br>외 ${ass.length-3}개 관계`:''}</div>`;
+  const brief=ass.slice(0,2).map(a=>`${esc(a.channel)} · ${esc(a.staff||'-')}`).join('<br>');
+  return `<div class="name">${esc(g.name)}</div><div class="code">${brief}${ass.length>2?` 외 ${ass.length-2}개 관계`:''}</div>`;
 }
 function businessRelationsHtml(r){
   const biz=clean(val(r,'사업자번호')),rels=relByBiz.get(biz)||[];
@@ -345,7 +353,7 @@ function businessRelationsHtml(r){
     if(!map.has(k))map.set(k,{code:relVal(x,'실납처'),name:relVal(x,'실납처명'),rows:[]});
     map.get(k).rows.push(x);
   }
-  const q=clean($('#shipNameFilter')?.value||$('#shipCodeFilter')?.value||$('#q')?.value).toLowerCase();
+  const q=resultFields.shipNameFilter||resultFields.shipCodeFilter||resultQuery;
   const ships=[...map.values()].sort((a,b)=>{
     const am=q&&(a.name.toLowerCase().includes(q)||a.code.toLowerCase().includes(q))?0:1;
     const bm=q&&(b.name.toLowerCase().includes(q)||b.code.toLowerCase().includes(q))?0:1;
@@ -391,18 +399,18 @@ function renderKpis(rows=R){
     return;
   }
   const cards=[
-    ['전체 레코드',meta.original_record_count,'원본 행 기준','accent'],
+    ['원본 건수',meta.original_record_count,'원본 행 기준','accent'],
     ['판매처 코드',uniqueTokenCount(rows,'판매처'),'현재 조건 · 고유 판매처',''],
-    ['사업자번호',rows.length,'현재 조건 · 고유 사업자',''],
+    ['조회 사업자',rows.length,'현재 조건 · 고유 사업자',''],
     ...AccountTypes.labels.map(type=>[type==='종합'?'종합도매':type,
       businessCount(rows,r=>AccountTypes.matches(val(r,'유형'),type)),'고유 사업자 기준','']),
     ['온라인',businessCount(rows,r=>includesToken(val(r,'영업방식'),'온라인')),'고유 사업자 기준','']
   ];
   $('#kpis').innerHTML=cards.map(c=>`
-    <div class="kpi ${c[3]}">
+    <div class="kpi ${c[3]}" title="${c[2]}">
       <div class="label">${c[0]}</div>
       <div class="value">${fmt(c[1])}</div>
-      <div class="hint">${c[2]}</div>
+      <div class="sr-only">${c[2]}</div>
     </div>
   `).join('');
   if(rows.length===R.length&&rows.length)allTotals={source:R,html:$('#kpis').innerHTML};
@@ -499,8 +507,10 @@ function refreshCascadingFilters(query,fieldQueries=currentFieldQueries(),keepSe
 }
 const optionLists=new WeakMap();
 function updateSortMarks(){
+  $('#resultSort').value=sortState.key?sortState.key+'|'+sortState.dir:'';
   document.querySelectorAll('th.sortable').forEach(th=>{
     const mark=th.querySelector('.sort-mark');
+    th.setAttribute('aria-sort',th.dataset.sort===sortState.key?(sortState.dir==='asc'?'ascending':'descending'):'none');
     if(th.dataset.sort!==sortState.key){
       th.classList.remove('sorted'); mark.textContent='↕';
     }else{
@@ -522,6 +532,7 @@ function apply(event){
   const statusChanged=statusFields.includes(event?.target?.id);
   refreshCascadingFilters(query,fieldQueries,statusChanged);
   const selections=currentSelections();
+  resultQuery=query;resultFields=fieldQueries;resultSelections=selections;
   // Keep the rows matching everything except type for the map's alternative
   // type counts. A multi-type selection still returns each business once.
   const unrestricted=!query&&!Object.values(fieldQueries).some(Boolean)&&!FILTERS.some(f=>f.id!=='typeFilter'&&selections[f.id]);
@@ -536,38 +547,63 @@ function apply(event){
   renderKpis(filtered);
   $('#resultCount').textContent=`${fmt(filtered.length)}개 사업자`;
   renderedCount=0;
+  if(drawer.open)drawer.close();
   $('#rows').innerHTML='';
   $('#tableWrap').scrollTop=0;
   renderNextChunk();
   updateSortMarks();
   document.dispatchEvent(new CustomEvent('accounts:updated',{detail:{statusChanged,keepRegion:statusChanged||event?.target?.id==='typeFilter'}}));
 }
-function multiDisplay(v){
-  const arr=splitMulti(v);
-  return arr.length>1 ? arr.slice(0,3).map(esc).join('<br>')+(arr.length>3?`<div class="more">외 ${arr.length-3}개</div>`:'') : esc(v);
+// Prefer a matched value in a compact cell. Escape all data on either side
+// of the highlight and keep the remaining values available in the drawer.
+function highlighted(value,query){
+  const start=query?value.toLowerCase().indexOf(query):-1;
+  if(start===-1)return esc(value);
+  const end=start+query.length;
+  return esc(value.slice(0,start))+'<mark>'+esc(value.slice(start,end))+'</mark>'+esc(value.slice(end));
+}
+function preview(value,fallback='',preferred='',query=resultQuery){
+  const values=splitMulti(value);
+  if(!values.length)return esc(fallback);
+  const first=preferred&&values.includes(preferred)?preferred:
+    (query&&values.find(v=>v.toLowerCase().includes(query)))||values[0];
+  const display=highlighted(first,query);
+  if(values.length===1)return display;
+  return `<span title="${esc(values.join(' · '))}">${display} <span class="extra">+${fmt(values.length-1)}</span></span>`;
+}
+function badges(r){
+  return splitMulti(val(r,'유형')).map(x=>`<span class="badge" data-type="${esc(x)}">${esc(x)}</span>`).join(' ');
 }
 function rowHtml(r,n){
-  const saleNames=splitMulti(val(r,'판매처명'));
-  const saleCodes=splitMulti(val(r,'판매처'));
+  const name=splitMulti(val(r,'판매처명'))[0]||'거래처';
+  const channel=resultSelections.channelFilter;
+  const channelName=meta.lookup?.[channel]?.['채널명'];
   return `
     <tr data-i="${n}">
-      <td><div class="name">${saleNames.slice(0,2).map(esc).join('<br>')||'-'}</div>${accountBadge(r)}<div class="code">${saleCodes.slice(0,3).map(esc).join(' · ')} · 사업자 ${esc(val(r,'사업자번호'))}</div>
-        <button class="locate-account" type="button" aria-label="${esc(saleNames[0]||'거래처')} 지도에서 보기">지도 보기</button></td>
-      <td><strong>${multiDisplay(val(r,'채널'))}</strong><div class="code">${multiDisplay(val(r,'채널명'))}</div></td>
-      <td>${splitMulti(val(r,'유형')).map(x=>`<span class="badge">${esc(x)}</span>`).join(' ')}</td>
-      <td>${splitMulti(val(r,'영업방식')).map(x=>`<span class="badge ${x==='온라인'?'online':x==='오프라인'?'offline':''}">${esc(x)}</span>`).join(' ')}</td>
-      <td>${multiDisplay(val(r,'사원명'))}<div class="code">${multiDisplay(val(r,'사무소명'))}</div></td>
+      <td><div class="seller">
+        <div><button type="button" class="name" aria-haspopup="dialog" aria-label="${esc(name)} 상세 정보">${preview(val(r,'판매처명'),'-','',resultFields.saleNameFilter||resultQuery)}</button>${accountBadge(r)}
+        <div class="code"><span>${preview(val(r,'판매처'),'-','',resultFields.saleCodeFilter||resultQuery)}</span> <span>사업자 ${highlighted(val(r,'사업자번호'),resultQuery)}</span></div></div>
+        <button class="locate-account" title="지도 보기" type="button" aria-label="${esc(name)} 지도에서 보기"><svg class="icon" aria-hidden="true"><use href="#i-map"/></svg><span>지도 보기</span></button>
+      </div></td>
+      <td data-label="채널"><strong>${preview(val(r,'채널'),'-',channel)}</strong><div class="code">${preview(val(r,'채널명'),'',channelName)}</div></td>
+      <td>${badges(r)}</td>
+      <td class="sales-mode">${splitMulti(val(r,'영업방식')).map(x=>`<span class="mode ${x==='온라인'?'online':x==='오프라인'?'offline':''}">${esc(x)}</span>`).join(' ')}</td>
+      <td data-label="영업담당"><strong>${preview(val(r,'사원명'),'-',resultSelections.staffFilter)}</strong><div class="code">${preview(val(r,'사무소명'),'',resultSelections.officeFilter)}</div></td>
       <td class="relation-cell">${relationSummaryForBusiness(r)}</td>
-      <td class="contact"><strong>${multiDisplay(val(r,'전화번호'))||'-'}</strong><div class="code">${multiDisplay(val(r,'휴대폰번호'))}</div></td>
-      <td class="addr">${multiDisplay(val(r,'통합주소'))}</td>
+      <td class="contact" data-label="연락처"><strong>${preview(val(r,'전화번호'),'-')}</strong><div class="code">${preview(val(r,'휴대폰번호'))}</div></td>
+      <td class="addr" data-label="주소">${preview(val(r,'통합주소'),'-')}</td>
     </tr>
   `;
 }
 function renderNextChunk(){
   const tb=$('#rows');
   if(!filtered.length){
-    tb.innerHTML='<tr><td colspan="8" class="loading-cell">조회 결과가 없습니다.'+
-      (includeInactive?'':'<br><small>이전 거래처를 찾으려면 ‘폐업·미사용 포함’을 선택하세요.</small>')+'</td></tr>';
+    tb.innerHTML=`<tr><td colspan="8" class="loading-cell">
+      <strong>조회 결과가 없습니다.</strong>
+      <p>검색어나 선택한 필터를 확인해 주세요.</p>
+      <div class="empty-actions">${includeInactive?'':'<button type="button" class="ghost" data-include>폐업·미사용 포함</button>'}
+      <button type="button" class="ghost" data-reset>검색 초기화</button></div>
+    </td></tr>`;
     return;
   }
   if(renderedCount>=filtered.length)return;
@@ -578,6 +614,8 @@ function renderNextChunk(){
   renderedCount=end;
 }
 $('#rows').addEventListener('click',event=>{
+  if(event.target.closest('[data-include]'))return $('#includeInactive').click();
+  if(event.target.closest('[data-reset]'))return $('#resetFilters').click();
   const tr=event.target.closest('tr[data-i]');
   if(!tr||!filtered[tr.dataset.i])return;
   if(event.target.closest('.locate-account')){
@@ -585,44 +623,94 @@ $('#rows').addEventListener('click',event=>{
     requestMap(filtered[tr.dataset.i]);
     return;
   }
-  showDetail(filtered[tr.dataset.i]);
+  showDetail(filtered[tr.dataset.i],tr.querySelector('.name'));
 });
 function info(k,v,wide=false){
   const parts=splitMulti(v);
   const display=parts.length>1 ? parts.map(x=>`<div class="detail-item">${esc(x)}</div>`).join('') : esc(v||'-');
-  return `<div class="info ${wide?'wide':''}"><div class="k">${esc(k)}</div><div class="v">${display}</div></div>`;
+  const copy=v&&['판매처','사업자번호','통합주소','전화번호','휴대폰번호','이메일','팩스번호'].includes(k)
+    ?`<button class="copy-value" type="button" title="${esc(k)} 복사" aria-label="${esc(k)} 복사"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>`:'';
+  return `<div class="info ${wide?'wide':''}"><div class="k">${esc(k)}</div><div class="v">${display}</div>${copy}</div>`;
 }
 function requestMap(row){
+  if(drawer.open)drawer.close();
   document.dispatchEvent(new CustomEvent('account:locate',{detail:row}));
 }
-function showDetail(r){
+
+const drawer=$('#detailPanel');
+let currentAccount=-1,detailTrigger,copyTimer;
+function showDetail(r,trigger){
+  const pos=filtered.indexOf(r);
+  if(pos<0)return;
+  if(!drawer.open)detailTrigger=trigger||document.activeElement;
+  currentAccount=pos;
   const groups=[
-    ['기본 정보',['사업자번호','판매처','판매처명','대표자명','유형','영업방식']],
     ['연락처',['전화번호','휴대폰번호','팩스번호','이메일','연락처출처','연락처출처URL']],
-    ['주소',['주소','상세주소','통합주소']],
+    ['기본 정보',['판매처명','대표자명','유형','영업방식','채널','채널명','사원명','사무소명','주소','상세주소']],
     ['관리 정보',['위탁재고관리처','위탁재고관리처명','CSO업체','CSO업체명','가격그룹','기준회전일','약정회전일','예외회전일','수금할인 그룹','유효시작일']],
     ['기타',['비고','생성자','생성일']]
   ];
-  const relationHtml=businessRelationsHtml(r);
-  $('#detailPanel').innerHTML=`
+  const optional=['연락처출처URL','이메일','휴대폰번호','팩스번호'];
+  const wide=['이메일','연락처출처URL','비고','판매처명','주소','상세주소'];
+  const groupHtml=([title,keys],open=false)=>`
+    <details class="detail-group" ${open?'open':''}>
+      <summary>${title}</summary>
+      <div class="info-grid">${keys.filter(k=>!optional.includes(k)||val(r,k))
+        .map(k=>info(k,val(r,k),wide.includes(k)||splitMulti(val(r,k)).length>2)).join('')}</div>
+    </details>`;
+  const contact=groupHtml(groups[0],true);
+  const relations=`<details class="detail-group" open><summary>실납처별 채널 및 담당자</summary>${businessRelationsHtml(r)}</details>`;
+  const byShip=resultFields.shipNameFilter||resultFields.shipCodeFilter;
+  $('#detailContent').innerHTML=`
     <div class="detail-head">
-      <div class="channel">${esc(val(r,'사업자번호'))}</div>
+      <div>${badges(r)} ${accountBadge(r)}</div>
       <h2>${esc(splitMulti(val(r,'판매처명'))[0]||'사업자 상세')}</h2>
-      ${accountBadge(r)}
-      <div class="meta">${fmt(splitMulti(val(r,'판매처')).length)}개 판매처 · 실납처별 담당 관계 제공</div>
-      <button class="locate-account" id="detailMapBtn" type="button">지도에서 보기</button>
+      <div class="info-grid">
+        ${info('판매처',val(r,'판매처'))}${info('사업자번호',val(r,'사업자번호'))}
+        ${info('통합주소',val(r,'통합주소'),true)}
+      </div>
+      <button class="locate-account" id="detailMapBtn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-map"/></svg>지도에서 보기</button>
     </div>
-    <div class="detail-body">
-      <div class="section-title relation-title">실납처별 · 채널별 · 담당자</div>
-      ${relationHtml}
-      ${groups.map(([t,ks])=>`
-        <div class="section-title">${t}</div>
-        <div class="info-grid">${ks.map(k=>info(k,val(r,k),k==='통합주소'||k==='비고'||splitMulti(val(r,k)).length>2)).join('')}</div>
-      `).join('')}
-    </div>
+    ${byShip?relations+contact:contact+relations}
+    ${groups.slice(1).map(group=>groupHtml(group)).join('')}
   `;
+  $('#detailIndex').textContent=fmt(pos+1)+' / '+fmt(filtered.length);
+  $('#prevAccount').disabled=pos===0;
+  $('#nextAccount').disabled=pos===filtered.length-1;
   $('#detailMapBtn').onclick=()=>requestMap(r);
+  $('#copyStatus').textContent='';
+  $('#rows tr.is-selected')?.classList.remove('is-selected');
+  $('#rows tr[data-i="'+pos+'"]')?.classList.add('is-selected');
+  if(!drawer.open)drawer.showModal();
+  $('#detailContent').scrollTop=0;
 }
+$('#detailClose').onclick=()=>drawer.close();
+$('#prevAccount').onclick=()=>showDetail(filtered[currentAccount-1]);
+$('#nextAccount').onclick=()=>showDetail(filtered[currentAccount+1]);
+drawer.addEventListener('click',async event=>{
+  if(event.target===drawer&&event.clientX<drawer.getBoundingClientRect().left){drawer.close();return;}
+  const copy=event.target.closest('.copy-value');
+  if(!copy)return;
+  const field=copy.previousElementSibling;
+  let message=copy.title+' 완료';
+  try{await navigator.clipboard.writeText(field.innerText);}
+  catch{
+    if(!field.isConnected)return;
+    getSelection().selectAllChildren(field);
+    message='선택한 내용을 복사해 주세요.';
+  }
+  if(!field.isConnected)return;
+  clearTimeout(copyTimer);
+  $('#copyStatus').textContent=message;
+  copyTimer=setTimeout(()=>{$('#copyStatus').textContent='';},1800);
+});
+drawer.addEventListener('close',()=>{
+  if(drawer.open)return;
+  $('#detailContent').replaceChildren();
+  $('#rows tr.is-selected')?.classList.remove('is-selected');
+  if(detailTrigger?.isConnected)detailTrigger.focus({preventScroll:true});
+  detailTrigger=null;
+});
 async function init(){
   try{
     enableControls(false);
@@ -637,15 +725,15 @@ async function init(){
     $('#bizCount').textContent=fmt(meta.business_count);
     $('#sourceFile').textContent='261104 통합 마스터 DB';
     $('#sourceName').textContent='261104 통합 마스터 DB';
-    $('#dataGuide').textContent=`통합 마스터 DB 연결 완료 · ${fmt(meta.business_count)}개 사업자 · 전화 ${fmt(meta.contact_coverage['전화번호']||0)}개`;
+    $('#dataGuide').textContent=meta.relation_error?'실납처 관계 정보를 불러오지 못했습니다.':`실납처 ${fmt(meta.shipto_count||0)}개 연결 · 전화번호 등록 ${fmt(meta.contact_coverage['전화번호']||0)}개`;
     $('#ruleNote').textContent=meta.derived_rule;
     renderGuide();
     enableControls(true);
-    setStatus(meta.relation_error?`${fmt(meta.business_count)}개 사업자 DB 연결 · 관계 DB 오류`:`${fmt(meta.business_count)}개 사업자 · ${fmt(meta.shipto_count||0)}개 실납처 관계 연결 완료`,meta.relation_error?'error':'ready');
+    setStatus(meta.relation_error?'관계 DB 오류':'DB 연결됨',meta.relation_error?'error':'ready');
     apply();
   }catch(e){
     console.error(e);
-    setStatus('기본 DB 연결 실패','error');
+    setStatus('연결 실패','error');
     $('#mapState').textContent='기본 DB가 연결되지 않아 지도를 열 수 없습니다. 새로고침 후 다시 시도해 주세요.';
     $('#dataGuide').textContent='기본 DB를 불러오지 못했습니다. 새로고침 후 다시 확인해 주세요.';
     $('#rows').innerHTML=`<tr><td colspan="8" class="loading-cell">기본 DB 연결 실패<br><small>${esc(e.message)}</small></td></tr>`;
@@ -664,7 +752,7 @@ statusFields.forEach(id=>$('#'+id).addEventListener('change',event=>{
 FIELD_FILTERS.forEach(f=>$('#'+f.id).addEventListener('input',()=>{
   clearTimeout(timer); timer=setTimeout(apply,180);
 }));
-$('#clearBtn').onclick=()=>{$('#q').value='';apply();};
+$('#clearBtn').onclick=()=>{$('#q').value='';apply();$('#q').focus({preventScroll:true});};
 $('#resetFilters').onclick=()=>{
   useAccountView(false);
   FILTERS.forEach(f=>$('#'+f.id).value='');
@@ -674,6 +762,9 @@ $('#resetFilters').onclick=()=>{
   apply();
 };
 document.querySelectorAll('th.sortable').forEach(th=>{
+  const label=th.firstChild.textContent.trim();
+  $('#resultSort').add(new Option(label+' ↑',th.dataset.sort+'|asc'));
+  $('#resultSort').add(new Option(label+' ↓',th.dataset.sort+'|desc'));
   th.addEventListener('click',()=>{
     const k=th.dataset.sort;
     if(sortState.key!==k)sortState={key:k,dir:'asc'};
@@ -681,6 +772,11 @@ document.querySelectorAll('th.sortable').forEach(th=>{
     else sortState={key:null,dir:null};
     apply();
   });
+});
+$('#resultSort').addEventListener('change',event=>{
+  const [key,dir]=event.target.value.split('|');
+  sortState=key?{key,dir}:{key:null,dir:null};
+  apply();
 });
 $('#tableWrap').addEventListener('scroll',e=>{
   const el=e.currentTarget;

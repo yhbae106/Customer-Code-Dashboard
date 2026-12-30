@@ -109,6 +109,18 @@ if(!app.includes("{cache:'force-cache'}"))fail('versioned master cache policy mi
 if(!deploy.includes("data/customer-master.gz")||!deploy.includes("data/relations-master.gz"))fail('Pages master database build step missing');
 ok('runtime dependency and single-file database guards verified');
 
+// Catch disconnected navigation, filter controls and SVG icons before Pages deploys.
+const uiIds=[...html.matchAll(/\sid="([^"]+)"/g)].map(match=>match[1]);
+const uiTargets=new Set(uiIds);
+assert.equal(uiIds.length,uiTargets.size,'duplicate dashboard element ID');
+for(const [,id] of html.matchAll(/(?:href="#|(?:for|aria-controls|aria-describedby|aria-labelledby)=")([^"]+)"/g)){
+  for(const target of id.split(/\s+/))assert.ok(uiTargets.has(target),'missing dashboard target '+target);
+}
+for(const id of ['themeToggle','filterOptions','resultSort','detailPanel','detailClose','prevAccount','nextAccount']){
+  assert.ok(uiTargets.has(id),'missing dashboard control '+id);
+}
+ok('dashboard navigation and control targets verified');
+
 if(process.exitCode)process.exit(process.exitCode);
 // Check account classification against independent criteria in the actual
 // master. Include businesses with mixed types and pharmacy-channel exceptions.
