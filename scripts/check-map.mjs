@@ -31,12 +31,14 @@ export function checkMap(root,rows,header,html){
     assert.equal(sample('서울 강남구 테스트로 '+number)[0],level);
   }
   const a=header.indexOf('주소'),b=header.indexOf('상세주소');
-  const counts=[0,0,0,0];
+  const counts=[0,0,0,0],coords=[];
   for(const row of rows){
-    const [k,i,y,x]=locate(row[a]+' '+row[b]);
+    const [k,i,y=0,x=0]=locate([row[a].trim(),row[b].trim()].filter(Boolean).join(' '));
+    coords.push(k,i,y,x);
     counts[k]++;
     if(k!==MISSING)assert.ok(index.regions[i]&&y>=33&&y<=39&&x>=124&&x<=132);
   }
   assert.equal(counts.reduce((a,b)=>a+b),rows.length);
   console.log('MAP CHECK missing / area / road / building:',counts.join(' / '));
+  return {coords,regions:index.regions};
 }

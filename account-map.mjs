@@ -1,4 +1,4 @@
-import {AREA,ROAD,BUILDING,MANUAL,streetAddress,readMapData} from './map-lookup.mjs?v=20261229-1';
+import {AREA,ROAD,BUILDING,MANUAL,streetAddress,readMapData} from './map-lookup.mjs?v=20261230-fast1';
 
 const names=['미확인','시·군·구','도로 주변','건물 주소 일치','직접 지정'];
 const descriptions=[
@@ -18,12 +18,15 @@ const inKorea=([y,x])=>Number.isFinite(y)&&Number.isFinite(x)&&y>32.8&&y<39&&x>1
 
 async function matches(){
   // Pin IDs and saved positions always use unfiltered master order.
-  const addresses=fullView.rows.map(row=>val(row,'통합주소'));
+  // Only used when a build index is unavailable. Saved IDs still use
+  // the original unfiltered master even if only active rows are on screen.
+  const source=fullView||await getSupplement();
+  const addresses=source.rows.map(row=>val(row,'통합주소'));
   // Run the initial nationwide address join off the UI thread.
   let worker;
   try{
     const result=await new Promise((resolve,reject)=>{
-      worker=new Worker(new URL('map-lookup.mjs?v=20261229-1',import.meta.url),{type:'module'});
+      worker=new Worker(new URL('map-lookup.mjs?v=20261230-fast1',import.meta.url),{type:'module'});
       worker.onmessage=({data})=>data.error?reject(Error(data.error)):resolve(data);
       worker.onerror=()=>reject(Error('주소 검색을 시작하지 못했습니다.'));
       worker.postMessage(addresses);
@@ -38,11 +41,13 @@ function cluster(items,map){
   const cells=new Map(),zoom=map.getZoom(),scale=map.getZoomScale(zoom,0);
   const size=zoom>=15?43:56;
   for(const o of items){
-    const key=Math.floor(o.px*scale/size)+':'+Math.floor(o.py*scale/size);
+    if(!o.pixel)o.pixel=map.project(coordsOf(o),0);
+    const {x,y}=o.pixel;
+    const key=Math.floor(x*scale/size)+':'+Math.floor(y*scale/size);
     let g=cells.get(key);
     if(!g){g={points:[],x:0,y:0};cells.set(key,g);}
     g.points.push(o);
-    g.x+=o.px*scale;g.y+=o.py*scale;
+    g.x+=x*scale;g.y+=y*scale;
   }
   const groups=[];
   for(const g of cells.values()){
@@ -71,8 +76,11 @@ function mapLinks(o){
   }).join('');
 }
 
-export async function createMap(){
-  const [{coords,regions},outline]=await Promise.all([matches(),readMapData('kr-outline')]);
+export async function createMap(prepared){
+  const [{coords,regions},outline]=prepared?[prepared,prepared.outline]:await Promise.all([
+    descriptor?AccountPack.fetchPart(descriptor,'locations').catch(matches):matches(),
+    readMapData('kr-outline')
+  ]);
   const key='customer-code:map:v1:'+meta.sourceVersion;
   let saved={};
   try{
@@ -118,8 +126,16 @@ export async function createMap(){
       if(map.hasLayer(tiles))map.removeLayer(tiles);
     }else if(!map.hasLayer(tiles))tiles.addTo(map);
   }
-  const byRow=new WeakMap();
-  const pointFor=row=>byRow.get(row.original||row);
+  const points=new Array(meta.business_count);
+  function pointFor(row){
+    const id=(row.original||row).masterId;
+    if(points[id])return points[id];
+    const region=regions[coords[id*4+1]];
+    const o={row,id,p:region?.[0]||'',d:region?.[1]||'',types:AccountTypes.tokens(val(row,'유형')),pixel:null};
+    position(o);
+    points[id]=o;
+    return o;
+  }
   function position(o){
     const i=o.id*4;
     const custom=saved[o.id];
@@ -128,13 +144,8 @@ export async function createMap(){
     }else{
       o.k=coords[i];o.y=coords[i+2];o.x=coords[i+3];
     }
-    const point=map.project(coordsOf(o),0);
-    o.px=point.x;o.py=point.y;
+    o.pixel=null;
   }
-  fullView.rows.forEach((row,id)=>{
-    const [p='',d='']=regions[coords[id*4+1]]||[];
-    const o={row,id,p,d,types:AccountTypes.tokens(val(row,'유형'))};position(o);byRow.set(row,o);
-  });
   const layer=L.layerGroup().addTo(map);
   const province=el('mapProvince'),district=el('mapDistrict'),kinds=el('mapKinds');
   const typeButtons=el('mapTypes'),multi=el('mapMulti'),typeField=el('typeFilter');
@@ -142,17 +153,16 @@ export async function createMap(){
   let results=[],display=[],mapped=[],visible=[],listItems=[],selected=null,group=null;
   let kind=-1,limit=0,frame=0,editing=false,national=false,drawn=false;
   const focusZoom=o=>o.k===AREA?11:o.k===ROAD?15:17;
-  const selectOptions=(node,items,label,keep='')=>{
-    const counts=new Map();
-    for(const v of items)if(v)counts.set(v,(counts.get(v)||0)+1);
+  const selectOptions=(node,counts,label,keep='')=>{
     if(keep&&!counts.has(keep))counts.set(keep,0);
     node.replaceChildren(new Option(label,''),
       ...[...counts].sort(([a],[b])=>collator.compare(a,b)).map(([v,n])=>new Option(v+' · '+fmt(n),v)));
     node.value=keep;
   };
   function fillDistrict(keep=''){
-    const rows=province.value?results.filter(o=>o.p===province.value):[];
-    selectOptions(district,rows.map(o=>o.d),'시·군·구 전체',keep);
+    const counts=new Map(),p=province.value;
+    if(p)for(const o of results)if(o.p===p&&o.d)counts.set(o.d,(counts.get(o.d)||0)+1);
+    selectOptions(district,counts,'시·군·구 전체',keep);
     district.disabled=!province.value;
   }
   for(const type of ['',...AccountTypes.labels]){
@@ -162,17 +172,24 @@ export async function createMap(){
     button.append(type||'유형 전체',document.createElement('b'));
     typeButtons.append(button);
   }
+  let lastScope,lastCounts;
   function renderTypes(){
     const p=province.value,d=district.value;
     const selected=AccountTypes.tokens(typeField.value);
-    const counts=new Map();
-    let total=0;
-    for(const row of typeScope){
-      const o=pointFor(row);
-      if((p&&p!==o.p)||(d&&d!==o.d))continue;
-      total++;
-      for(const type of o.types)counts.set(type,(counts.get(type)||0)+1);
+    if(lastScope!==typeScope||lastCounts.p!==p||lastCounts.d!==d){
+      const counts=new Map();
+      let total=0;
+      for(const row of typeScope){
+        if(p||d){
+          const o=pointFor(row);
+          if((p&&p!==o.p)||(d&&d!==o.d))continue;
+        }
+        total++;
+        for(const type of AccountTypes.tokens(val(row,'유형')))counts.set(type,(counts.get(type)||0)+1);
+      }
+      lastScope=typeScope;lastCounts={p,d,counts,total};
     }
+    const {counts,total}=lastCounts;
     for(const button of typeButtons.children){
       const type=button.dataset.type;
       const count=type?counts.get(type)||0:total;
@@ -197,18 +214,28 @@ export async function createMap(){
     if(!multi.checked&&current.length>1)setAccountTypes(current.slice(-1));
   };
   el('resetFilters').addEventListener('click',()=>{multi.checked=false;});
+  let provinceGroups;
   function selectKind(){
     const p=province.value,d=district.value;
-    const subset=results.filter(o=>(!p||o.p===p)&&(!d||o.d===d));
     const counts=[0,0,0,0,0];
-    for(const o of subset)counts[o.k]++;
+    let total=0;
+    display=[];mapped=[];provinceGroups=new Map();
+    for(const o of results){
+      if((p&&o.p!==p)||(d&&o.d!==d))continue;
+      total++;counts[o.k]++;
+      if(kind>=0&&o.k!==kind)continue;
+      display.push(o);
+      if(!o.k)continue;
+      mapped.push(o);
+      let g=provinceGroups.get(o.p);
+      if(!g){g={p:o.p,n:0,x:0,y:0};provinceGroups.set(o.p,g);}
+      g.n++;g.x+=o.x;g.y+=o.y;
+    }
     kinds.innerHTML=[-1,BUILDING,ROAD,AREA,0,MANUAL].filter(k=>k!==MANUAL||counts[k]||kind===k).map(k=>{
-      const n=k<0?subset.length:counts[k];
+      const n=k<0?total:counts[k];
       return '<button type="button" class="kind-'+k+'" data-kind="'+k+'" aria-pressed="'+(kind===k)+'" '+(n||k===kind||k===-1?'':'disabled')+'>'+
         (k<0?'전체':names[k])+' <b>'+fmt(n)+'</b></button>';
     }).join('');
-    display=kind<0?subset:subset.filter(o=>o.k===kind);
-    mapped=display.filter(o=>o.k);
   }
   function bounds(items){
     const b=L.latLngBounds([]);
@@ -231,9 +258,8 @@ export async function createMap(){
     selected=null;group=null;map.closePopup();
     if(updateTypes)renderTypes();
     selectKind();
-    const provinces=new Set(mapped.map(o=>o.p));
     // Keep the nationwide wholesale overview available with inactive accounts hidden.
-    national=provinces.size>=6&&mapped.length>=50;
+    national=provinceGroups.size>=6&&mapped.length>=50;
     if(display.length===1)select(display[0]);
     else fit(mapped,national);
   }
@@ -263,11 +289,7 @@ export async function createMap(){
   // Space the province labels beside the peninsula at national scale. The
   // dots are group centres, never an individual's street address.
   function drawNational(){
-    const groups=new Map();
-    for(const o of mapped){
-      if(!groups.has(o.p))groups.set(o.p,{p:o.p,n:0,x:0,y:0});
-      const g=groups.get(o.p);g.n++;g.x+=o.x;g.y+=o.y;
-    }
+    const groups=provinceGroups;
     const {x:w,y:h}=map.getSize();
     const width=w<440?91:111,offset=Math.min(w/2-8-width/2,h*.52);
     const west=['서울','인천','충남','세종','대전','전북','광주','전남','제주'];
@@ -339,6 +361,8 @@ export async function createMap(){
     el('mapHint').textContent=national?'지역명을 누르면 확대됩니다. '+(mapped.length<display.length?'미확인 '+fmt(display.length-mapped.length)+'곳은 목록에만 표시됩니다.':''):
       '숫자를 누르면 확대됩니다. 같은 위치의 거래처는 목록에서 선택하세요.';
     drawn=true;
+    const size=map.getSize();
+    lastWidth=size.x;lastHeight=size.y;
   }
   function scheduleDraw(){
     if(!frame)frame=requestAnimationFrame(draw);
@@ -351,8 +375,10 @@ export async function createMap(){
   map.on('zoomstart',()=>{national=false;});
   map.on('moveend zoomend',scheduleDraw);
   map.on('click',()=>{if(!editing&&selected)back.click();});
+  let lastWidth,lastHeight;
   const resize=new ResizeObserver(()=>{
-    if(el('mapBody').hidden||!drawn)return;
+    const view=el('mapView');
+    if(el('mapBody').hidden||!drawn||(lastWidth===view.clientWidth&&lastHeight===view.clientHeight))return;
     map.invalidateSize({animate:false,pan:false});
     if(national)fit(mapped,true);
     else scheduleDraw();
@@ -471,13 +497,15 @@ export async function createMap(){
   return {
     update(rows,requested,keepRegion){
       map.invalidateSize({pan:false,animate:false});
+      const counts=new Map();
       results=rows.map(row=>{
         const point=pointFor(row);
         point.row=row;
+        if(point.p)counts.set(point.p,(counts.get(point.p)||0)+1);
         return point;
       });
       const p=keepRegion?province.value:'',d=keepRegion?district.value:'';
-      selectOptions(province,results.map(o=>o.p),'시·도 전체',p);
+      selectOptions(province,counts,'시·도 전체',p);
       fillDistrict(d);
       if(!keepRegion)kind=-1;
       if(requested&&rows.includes(requested)){

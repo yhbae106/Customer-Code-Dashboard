@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import {buildIndex} from './build-index.mjs';
 import {checkMap} from './check-map.mjs';
 import AccountTypes from '../account-types.js';
 import AccountStatus from '../account-status.js';
@@ -197,5 +198,6 @@ for(const value of ['테스트','테스트(폐업예정)','테스트-폐업 예�
   assert.equal(full.rows.filter(r=>AccountStatus.marked(r[nameIndex])).length,21553);
   ok('account status filter and ship-to exclusions verified');
 }
-checkMap(root,dataRows,header,html);
+const positions=checkMap(root,dataRows,header,html);
+await buildIndex(root,dataRows,header,classified,manifest,relation,positions);
 console.log('CUSTOMER DB HARNESS PASS');

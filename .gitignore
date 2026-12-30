@@ -4,3 +4,11 @@
 *.csv
 *.json.gz
 data/records.*
+
+# Reproducible Pages indexes generated and checked by scripts/verify.mjs
+data/accounts-*.bin
+data/supplement-*.bin
+data/locations-*.bin
+data/lookup-v1.json
+data/customer-master.gz
+data/relations-master.gz

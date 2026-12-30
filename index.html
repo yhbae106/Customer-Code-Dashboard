@@ -6,6 +6,9 @@
 <meta name="theme-color" content="#112646" />
 <meta name="color-scheme" content="light dark" />
 <script>
+  // Only the tiny descriptor is revalidated. Start it alongside the CSS.
+  const lookupReady=fetch('data/lookup-v1.json',{cache:'no-store'})
+    .then(response=>response.ok?response.json():null).catch(()=>null);
   try {
     if (localStorage.getItem('customer-code:theme') === 'dark') document.documentElement.dataset.theme = 'dark';
   } catch {}
@@ -14,6 +17,14 @@
 <link rel="stylesheet" href="style.css?v=20261230-ui1" />
 <link rel="stylesheet" href="experience.css?v=20261230-ui1" />
 <link rel="stylesheet" href="account-map.css?v=20261230-ui1" />
+<script src="account-types.js?v=20261229-types1" defer></script>
+<script src="account-status.js?v=20261229-status1" defer></script>
+<script src="account-pack.js?v=20261230-fast1" defer></script>
+<script src="filter-index.js?v=20261230-fast1" defer></script>
+<script src="app.js?v=20261104-master9-fast1" defer></script>
+<script src="channel-products.js?v=20261106-ux2" defer></script>
+<script src="experience.js?v=20261230-ui1" defer></script>
+<script src="map-card.js?v=20261230-fast1" defer></script>
 </head>
 <body>
 <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -269,12 +280,5 @@
   <footer>데이터 기준 <span id="sourceName">261104 코드.xlsx</span> · 기본 DB 자동 연결</footer>
 </main>
 
-<script src="account-types.js?v=20261229-types1"></script>
-<script src="account-status.js?v=20261229-status1"></script>
-<script src="app.js?v=20261104-master9-ui1"></script>
-<script src="filter-index.js?v=20261229-types1"></script>
-<script src="channel-products.js?v=20261106-ux2" defer></script>
-<script src="experience.js?v=20261230-ui1" defer></script>
-<script src="map-card.js?v=20261230-ui1" defer></script>
 </body>
 </html>

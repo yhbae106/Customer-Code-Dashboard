@@ -1,7 +1,7 @@
 const $=s=>document.querySelector(s);
 let H=[],R=[],I={},meta={},filtered=[],typeScope=[],searchIndex=[];
-let REL=[],REL_I={},relByBiz=new Map(),relByShip=new Map(),relShips=[];
-let fullView,defaultView,includeInactive=false,searchColumns=[];
+let REL_I={},relByBiz=new Map(),relShips=[];
+let fullView,defaultView,includeInactive=false,descriptor,supplementRequest;
 const statusFields=['includeInactive','mapIncludeInactive'];
 let sortState={key:null,dir:null};
 let renderedCount=0;
@@ -39,11 +39,8 @@ function splitMulti(v){
 function joinUnique(values){
   return [...new Set(values.filter(Boolean))].join(SEP);
 }
-function includesToken(v,target){
-  const value=clean(v);
-  return value.includes('|')?splitMulti(value).includes(target):!!value&&value===target;
-}
 function setStatus(text,state=''){
+  if(state==='loading'&&defaultView&&text!=='전체 DB 연결 중')return;
   const el=$('.status');
   el.className='status '+state;
   const loading=state==='loading';
@@ -160,13 +157,13 @@ function parseEmbeddedCsv(csvText,manifest){
   if(missing.length)throw new Error('기본 DB 필수 컬럼 누락: '+missing.join(', '));
 
   const lookup=guideMaps(manifest.guide);
-  H=[...baseHeaders,'유형','영업방식','통합주소'];
-  I=Object.fromEntries(H.map((h,i)=>[h,i]));
+  const H=[...baseHeaders,'유형','영업방식','통합주소'];
+  const I=Object.fromEntries(H.map((h,i)=>[h,i]));
   const idx=Object.fromEntries(baseHeaders.map((h,i)=>[h,i]));
 
   // Reuse parsed rows, normalising each cell once. The channel combinations repeat.
   const classifications=new Map();
-  R=[];
+  const R=[];
   for(let i=1;i<data.length;i++){
     const row=data[i];
     if(!row.some(v=>clean(v)!==''))continue;
@@ -181,38 +178,37 @@ function parseEmbeddedCsv(csvText,manifest){
       classifications.set(channel,derived);
     }
     row.push(derived.classify(row[idx['판매처명']]),derived.mode,[row[idx['주소']],row[idx['상세주소']]].filter(Boolean).join(' '));
+    row.masterId=R.length;
     R.push(row);
   }
 
-  searchColumns=['사업자번호','판매처','판매처명','실납처','실납처명','채널','채널명','사원명','영업담당','대표자명','사무소명','통합주소','CSO업체명','위탁재고관리처명','전화번호','팩스번호','휴대폰번호','이메일']
-    .map(k=>I[k]);
-  searchIndex=R.map(searchText);
-
-  meta={
+  const indices=AccountPack.searchColumns(H);
+  const searchText=row=>AccountPack.text(row,indices);
+  return {H,I,R,searchText,searchIndex:R.map(searchText),meta:metadata(manifest)};
+}
+function metadata(manifest){
+  return {
     sourceVersion:manifest.sha256,
     source_file:manifest.source_file||'261104 코드.xlsx',
     original_record_count:Number(manifest.original_record_count||205507),
-    business_count:R.length,
-    lookup,
+    business_count:manifest.business_count,
+    lookup:guideMaps(manifest.guide),
     guide:manifest.guide||[],
     contact_coverage:manifest.contact_coverage||{},
     web_verified_count:Number(manifest.web_verified_count||0),
     derived_rule:'약국은 판매처명과 약국 채널을 함께 확인합니다. 온라인 지정이 없는 DW 채널은 오프라인입니다.'
   };
 }
-function searchText(row){
-  return searchColumns.map(i=>row[i]??'').join(' ').toLowerCase();
-}
 function useAccountView(include){
   includeInactive=include;
   const view=include?fullView:defaultView;
   // Change the cached row set and its corresponding search/relationship
-  // indexes together. No data is reloaded when the checkbox changes.
+  // indexes together once the requested scope has finished loading.
   ({rows:R,searchIndex,relByBiz,relShips}=view);
   for(const id of statusFields)$('#'+id).checked=include;
-  const excluded=fullView.rows.length-defaultView.rows.length;
+  const excluded=meta.business_count-defaultView.rows.length;
   $('#statusScope').textContent=include
-    ?'원본 '+fmt(fullView.rows.length)+'곳 전체 대상'
+    ?'원본 '+fmt(meta.business_count)+'곳 전체 대상'
     :'원본 중 '+fmt(excluded)+'곳 제외';
 }
 function accountBadge(row){
@@ -241,7 +237,7 @@ async function fetchEmbeddedDb(){
   setStatus('통합 마스터 DB 압축 해제 중','loading');
   const csvText=await gunzip(gz);
   setStatus('기본 DB 인덱스 생성 중','loading');
-  parseEmbeddedCsv(csvText,manifest);
+  return parseEmbeddedCsv(csvText,manifest);
 }
 async function fetchRelationDb(){
   setStatus('실납처 관계 DB 정보 확인 중','loading');
@@ -261,9 +257,9 @@ async function fetchRelationDb(){
   const jsonText=await gunzip(gz);
   const obj=JSON.parse(jsonText);
   if(!Array.isArray(obj.h)||!Array.isArray(obj.r))throw new Error('실납처 관계 DB 형식이 올바르지 않습니다.');
-  REL_I=Object.fromEntries(obj.h.map((h,i)=>[h,i]));
-  REL=obj.r;
-  relByBiz=new Map(); relByShip=new Map();
+  const REL_I=AccountPack.columns(obj.h),REL=obj.r;
+  const relVal=(r,k)=>r[REL_I[k]]??'';
+  const relByBiz=new Map(),relByShip=new Map();
   for(const r of REL){
     const biz=clean(relVal(r,'사업자번호'));
     if(biz){
@@ -277,8 +273,8 @@ async function fetchRelationDb(){
       relByShip.get(k).rows.push(r);
     }
   }
-  relShips=[...relByShip.values()];
-  return {relation_count:REL.length,shipto_count:relShips.length};
+  const relShips=[...relByShip.values()];
+  return {REL_I,relByBiz,relShips,relation_count:REL.length,shipto_count:relShips.length};
 }
 function assignmentGroups(rows){
   const map=new Map();
@@ -303,12 +299,26 @@ function assignmentRowsHtml(rows){
     </div>`;
   }).join('');
 }
+let previousShips;
+function matchShips(q){
+  const previous=previousShips;
+  if(previous?.source===relShips&&previous.q===q)return previous.rows;
+  const candidates=previous?.source===relShips&&q.includes(previous.q)?previous.rows:relShips;
+  const rows=[];
+  const caseless=/^[가-힣ㄱ-ㅎㅏ-ㅣ0-9 -]+$/.test(q);
+  for(const g of candidates){
+    if(caseless?g.name.includes(q)||g.code.includes(q):
+      g.name.toLowerCase().includes(q)||g.code.toLowerCase().includes(q))rows.push(g);
+  }
+  previousShips={source:relShips,q,rows};
+  return rows;
+}
 function renderShiptoMatches(query){
   const panel=$('#shiptoPanel'),body=$('#shiptoMatches'),count=$('#shiptoMatchCount');
   if(!panel||!body)return;
   const q=clean(query).toLowerCase();
   if(q.length<2||!relShips.length){panel.hidden=true;body.innerHTML='';return;}
-  const all=relShips.filter(g=>g.name.toLowerCase().includes(q)||g.code.toLowerCase().includes(q));
+  const all=matchShips(q);
   if(!all.length){panel.hidden=true;body.innerHTML='';return;}
   const matches=all.slice(0,20);
   const explicit=!!(resultFields.shipNameFilter||resultFields.shipCodeFilter);
@@ -378,33 +388,32 @@ function renderGuide(){
     </div>
   `).join('');
 }
-function uniqueTokenCount(rows,keyName,predicate=()=>true){
-  const set=new Set();
-  for(const r of rows){
-    if(!predicate(r))continue;
-    for(const x of splitMulti(val(r,keyName)))set.add(x);
+// Totals use the same rows as the list, and never require a second query.
+const totalCards=new WeakMap();
+function countKpis(rows){
+  const codes=new Set(),counts={약국:0,간납:0,종합:0,기타:0};
+  const typeCol=I['유형'],modeCol=I['영업방식'],saleCol=I['판매처'];
+  let online=0;
+  for(let n=0;n<rows.length;n++){
+    const r=rows[n],sale=r[saleCol];
+    if(sale.includes('|'))for(const v of splitMulti(sale))codes.add(v);
+    else if(sale)codes.add(sale);
+    for(const type of AccountTypes.tokens(r[typeCol]))counts[type]++;
+    if(FilterIndex.tokens(r[modeCol]).includes('온라인'))online++;
   }
-  return set.size;
+  return {counts,online,codeCount:codes.size};
 }
-function businessCount(rows,predicate=()=>true){
-  let n=0;
-  for(const r of rows)if(predicate(r))n++;
-  return n;
-}
-let allTotals;
 function renderKpis(rows=R){
-  // Sorting and clearing filters can reuse the complete source totals.
-  if(rows.length===R.length&&rows.length&&allTotals?.source===R){
-    $('#kpis').innerHTML=allTotals.html;
-    return;
-  }
+  const cached=totalCards.get(rows);
+  if(cached){$('#kpis').innerHTML=cached;return;}
+  const {counts,online,codeCount}=FilterIndex.summary(rows)||countKpis(rows);
   const cards=[
     ['원본 건수',meta.original_record_count,'원본 행 기준','accent'],
-    ['판매처 코드',uniqueTokenCount(rows,'판매처'),'현재 조건 · 고유 판매처',''],
+    ['판매처 코드',codeCount,'현재 조건 · 고유 판매처',''],
     ['조회 사업자',rows.length,'현재 조건 · 고유 사업자',''],
     ...AccountTypes.labels.map(type=>[type==='종합'?'종합도매':type,
-      businessCount(rows,r=>AccountTypes.matches(val(r,'유형'),type)),'고유 사업자 기준','']),
-    ['온라인',businessCount(rows,r=>includesToken(val(r,'영업방식'),'온라인')),'고유 사업자 기준','']
+      counts[type],'고유 사업자 기준','']),
+    ['온라인',online,'고유 사업자 기준','']
   ];
   $('#kpis').innerHTML=cards.map(c=>`
     <div class="kpi ${c[3]}" title="${c[2]}">
@@ -413,17 +422,13 @@ function renderKpis(rows=R){
       <div class="sr-only">${c[2]}</div>
     </div>
   `).join('');
-  if(rows.length===R.length&&rows.length)allTotals={source:R,html:$('#kpis').innerHTML};
+  totalCards.set(rows,$('#kpis').innerHTML);
 }
 function currentSelections(){
   return Object.fromEntries(FILTERS.map(f=>[f.id,$('#'+f.id).value]));
 }
 function currentFieldQueries(){
   return Object.fromEntries(FIELD_FILTERS.map(f=>[f.id,clean($('#'+f.id)?.value).toLowerCase()]));
-}
-function rowHasFilterValue(r,key,target){
-  if(key==='유형')return AccountTypes.matches(val(r,key),target);
-  return includesToken(val(r,key),target);
 }
 function rowMatchesFieldQueries(r,fieldQueries){
   const biz=clean(val(r,'사업자번호'));
@@ -439,26 +444,9 @@ function rowMatchesFieldQueries(r,fieldQueries){
   }
   return true;
 }
-function matchesRow(r,index,selections,excludeId=null,query='',fieldQueries={}){
-  if(query && !searchIndex[index].includes(query))return false;
-  if(!rowMatchesFieldQueries(r,fieldQueries))return false;
-  for(const f of FILTERS){
-    if(f.id===excludeId)continue;
-    const selected=selections[f.id];
-    if(selected && !rowHasFilterValue(r,f.key,selected))return false;
-  }
-  return true;
+function getAvailableValues(filter,selections,query,fieldQueries){
+  return FilterIndex.run(selections,query,fieldQueries).options[filter.id];
 }
-function getAvailableValues(filter,selections,query,fieldQueries=currentFieldQueries()){
-  const set=new Set();
-  for(let i=0;i<R.length;i++){
-    if(!matchesRow(R[i],i,selections,filter.id,query,fieldQueries))continue;
-    for(const v of splitMulti(val(R[i],filter.key)))set.add(v);
-  }
-  return [...set].sort(collator.compare);
-}
-// The map and the search panel share one type selection. A combination is a
-// temporary option in the existing single-select, removable like any other.
 function setAccountTypes(types){
   const field=$('#typeFilter'),value=types.join(SEP);
   if(types.length&&!Array.from(field.options).some(option=>option.value===value)){
@@ -488,7 +476,10 @@ function refreshCascadingFilters(query,fieldQueries=currentFieldQueries(),keepSe
     const el=$('#'+f.id);
     const current=selections[f.id];
     const allowed=getAvailableValues(f,selections,query,fieldQueries);
-    if(optionLists.get(el)!==allowed||f.id==='typeFilter'||keepSelections){
+    const previous=optionLists.get(el);
+    const extra=current&&!allowed.includes(current)?current:'';
+    if(!previous||previous.extra!==extra||el.options.length!==allowed.length+1+(extra?1:0)||
+       (previous.allowed!==allowed&&(allowed.length!==previous.allowed.length||allowed.some((v,i)=>v!==previous.allowed[i])))){
       const options=document.createDocumentFragment();
       options.appendChild(new Option(f.label,''));
       if(current&&!allowed.includes(current)){
@@ -500,10 +491,11 @@ function refreshCascadingFilters(query,fieldQueries=currentFieldQueries(),keepSe
         options.appendChild(new Option(label,v));
       }
       el.replaceChildren(options);
-      optionLists.set(el,allowed);
+      optionLists.set(el,{allowed,extra});
     }
-    el.value=current||'';
+    if(el.value!==current)el.value=current||'';
   }
+  return FilterIndex.run(selections,query,fieldQueries);
 }
 const optionLists=new WeakMap();
 function updateSortMarks(){
@@ -526,30 +518,23 @@ function sortFiltered(){
 }
 function apply(event){
   clearTimeout(timer);
-  if(!fullView)return;
+  if(!defaultView)return;
+  $('#tableWrap').scrollTop=0;
   const query=$('#q').value.trim().toLowerCase();
   const fieldQueries=currentFieldQueries();
   const statusChanged=statusFields.includes(event?.target?.id);
-  refreshCascadingFilters(query,fieldQueries,statusChanged);
-  const selections=currentSelections();
-  resultQuery=query;resultFields=fieldQueries;resultSelections=selections;
-  // Keep the rows matching everything except type for the map's alternative
-  // type counts. A multi-type selection still returns each business once.
-  const unrestricted=!query&&!Object.values(fieldQueries).some(Boolean)&&!FILTERS.some(f=>f.id!=='typeFilter'&&selections[f.id]);
-  if(unrestricted)typeScope=R;
-  else{
-    typeScope=[];
-    for(let i=0;i<R.length;i++)if(matchesRow(R[i],i,selections,'typeFilter',query,fieldQueries))typeScope.push(R[i]);
-  }
-  filtered=selections.typeFilter?typeScope.filter(r=>rowHasFilterValue(r,'유형',selections.typeFilter)):typeScope.slice();
+  const result=refreshCascadingFilters(query,fieldQueries,statusChanged);
+  resultQuery=query;resultFields=fieldQueries;resultSelections=currentSelections();
+  typeScope=result.scope;
+  // Sorting must never change the master order or any cached matches.
+  filtered=sortState.key?result.rows.slice():result.rows;
   renderShiptoMatches(fieldQueries.shipNameFilter||fieldQueries.shipCodeFilter||query);
   sortFiltered();
-  renderKpis(filtered);
+  renderKpis(result.rows);
   $('#resultCount').textContent=`${fmt(filtered.length)}개 사업자`;
   renderedCount=0;
   if(drawer.open)drawer.close();
   $('#rows').innerHTML='';
-  $('#tableWrap').scrollTop=0;
   renderNextChunk();
   updateSortMarks();
   document.dispatchEvent(new CustomEvent('accounts:updated',{detail:{statusChanged,keepRegion:statusChanged||event?.target?.id==='typeFilter'}}));
@@ -607,7 +592,9 @@ function renderNextChunk(){
     return;
   }
   if(renderedCount>=filtered.length)return;
-  const end=Math.min(renderedCount+RENDER_CHUNK,filtered.length);
+  // Paint one viewport first. Subsequent scrolls still append 100 at a time.
+  const batch=renderedCount?RENDER_CHUNK:matchMedia('(max-width: 760px)').matches?8:20;
+  const end=Math.min(renderedCount+batch,filtered.length);
   let html='';
   for(let i=renderedCount;i<end;i++)html+=rowHtml(filtered[i],i);
   tb.insertAdjacentHTML('beforeend',html);
@@ -711,25 +698,99 @@ drawer.addEventListener('close',()=>{
   if(detailTrigger?.isConnected)detailTrigger.focus({preventScroll:true});
   detailTrigger=null;
 });
+async function loadOriginal(){
+  const [base,relations]=await Promise.allSettled([fetchEmbeddedDb(),fetchRelationDb()]);
+  if(base.status==='rejected')throw base.reason;
+  const source=base.value;
+  const data=relations.status==='fulfilled'?relations.value:{REL_I:{},relByBiz:new Map(),relShips:[]};
+  const view={rows:source.R,searchIndex:source.searchIndex,relByBiz:data.relByBiz,relShips:data.relShips};
+  if(relations.status==='rejected')source.meta.relation_error=relations.reason?.message||'실납처 관계 DB 로드 실패';
+  else Object.assign(source.meta,{relation_count:data.relation_count,shipto_count:data.shipto_count});
+  return {view,source,data};
+}
+
+async function startData(){
+  const info=await lookupReady;
+  if(info?.version===AccountPack.version){
+    try{
+      const active=await AccountPack.fetchPart(info,'accounts');
+      if(active.rows.length!==info.activeCount)throw Error('거래처 수 불일치');
+      H=active.header;I=AccountPack.columns(H);REL_I=AccountPack.columns(info.relHeader);
+      meta={...metadata(info.manifest),relation_count:info.relationCount,shipto_count:info.shipCount};
+      descriptor=info;
+      defaultView=active;
+      FilterIndex.seed(active);
+      return;
+    }catch(error){console.warn('조회 인덱스를 읽을 수 없어 원본 DB를 사용합니다.',error);}
+  }
+  const {view,source,data}=await loadOriginal();
+  ({H,I,meta}=source);REL_I=data.REL_I;
+  fullView=view;
+  defaultView=AccountStatus.defaultView(view,I,REL_I,source.searchText);
+}
+
+// Fetch the optional rows at most once. Until they are complete the entire
+// active view stays coherent, including manual pin IDs and ship-to indexes.
+function getSupplement(){
+  if(fullView)return Promise.resolve(fullView);
+  if(!supplementRequest){
+    supplementRequest=AccountPack.fetchPart(descriptor,'supplement',defaultView).then(view=>{
+      if(view.rows.length!==meta.business_count)throw Error('전체 사업자 수 불일치');
+      fullView=view;
+      FilterIndex.seed(view);
+      return view;
+    }).finally(()=>{supplementRequest=null;});
+  }
+  return supplementRequest;
+}
+let statusRequest=0;
+async function changeStatus(event){
+  const token=++statusRequest;
+  const include=event.target.checked;
+  for(const id of statusFields)$('#'+id).checked=include;
+  if(include&&!fullView){
+    $('#mapSummary').textContent='폐업·미사용 자료를 불러오는 중입니다.';
+    $('#statusScope').textContent='전체 거래처 준비 중';
+    setStatus('전체 DB 연결 중','loading');
+    try{await getSupplement();}
+    catch{
+      if(token!==statusRequest)return;
+      try{
+        const {view,source}=await loadOriginal();
+        if(source.meta.sourceVersion!==meta.sourceVersion||source.meta.relation_error)throw Error('원본 버전 불일치');
+        fullView=view;
+      }catch{
+        if(token!==statusRequest)return;
+        useAccountView(false);
+        apply(event);
+        setStatus('전체 조회 오류','error');
+        $('#dataGuide').textContent='전체 자료를 불러오지 못해 기본 조회를 유지합니다. 다시 시도해 주세요.';
+        return;
+      }
+    }
+  }
+  if(token!==statusRequest)return;
+  readyStatus();
+  useAccountView(include);
+  apply(event);
+}
+function readyStatus(){
+  $('#dataGuide').textContent=meta.relation_error?'실납처 관계 정보를 불러오지 못했습니다.':`실납처 ${fmt(meta.shipto_count||0)}개 연결 · 전화번호 등록 ${fmt(meta.contact_coverage['전화번호']||0)}개`;
+  setStatus(meta.relation_error?'관계 DB 오류':'DB 연결됨',meta.relation_error?'error':'ready');
+}
 async function init(){
   try{
     enableControls(false);
-    const [baseResult,relationResult]=await Promise.allSettled([fetchEmbeddedDb(),fetchRelationDb()]);
-    if(baseResult.status==='rejected')throw baseResult.reason;
-    if(relationResult.status==='fulfilled')Object.assign(meta,relationResult.value);
-    else{console.error(relationResult.reason);meta.relation_error=relationResult.reason?.message||'실납처 관계 DB 로드 실패';}
-    fullView={rows:R,searchIndex,relByBiz,relShips};
-    defaultView=AccountStatus.defaultView(fullView,I,REL_I,searchText);
+    await startData();
     useAccountView(false);
     $('#rawCount').textContent=fmt(meta.original_record_count);
     $('#bizCount').textContent=fmt(meta.business_count);
     $('#sourceFile').textContent='261104 통합 마스터 DB';
     $('#sourceName').textContent='261104 통합 마스터 DB';
-    $('#dataGuide').textContent=meta.relation_error?'실납처 관계 정보를 불러오지 못했습니다.':`실납처 ${fmt(meta.shipto_count||0)}개 연결 · 전화번호 등록 ${fmt(meta.contact_coverage['전화번호']||0)}개`;
     $('#ruleNote').textContent=meta.derived_rule;
     renderGuide();
     enableControls(true);
-    setStatus(meta.relation_error?'관계 DB 오류':'DB 연결됨',meta.relation_error?'error':'ready');
+    readyStatus();
     apply();
   }catch(e){
     console.error(e);
@@ -741,19 +802,24 @@ async function init(){
 }
 
 let timer;
-$('#q').addEventListener('input',()=>{
-  clearTimeout(timer); timer=setTimeout(apply,180);
-});
+function scheduleSearch(event){
+  clearTimeout(timer);
+  const wait=event.isComposing?110:event.target.value?45:12;
+  timer=setTimeout(apply,wait);
+}
+$('#q').addEventListener('input',scheduleSearch);
 FILTERS.forEach(f=>$('#'+f.id).addEventListener('change',apply));
-statusFields.forEach(id=>$('#'+id).addEventListener('change',event=>{
-  useAccountView(event.target.checked);
-  apply(event);
-}));
-FIELD_FILTERS.forEach(f=>$('#'+f.id).addEventListener('input',()=>{
-  clearTimeout(timer); timer=setTimeout(apply,180);
-}));
+statusFields.forEach(id=>{
+  const input=$('#'+id);
+  input.addEventListener('change',changeStatus);
+  input.parentElement.addEventListener('pointerenter',()=>{
+    if(descriptor&&!fullView&&!navigator.connection?.saveData&&!/2g/.test(navigator.connection?.effectiveType||''))getSupplement().catch(()=>{});
+  });
+});
+FIELD_FILTERS.forEach(f=>$('#'+f.id).addEventListener('input',scheduleSearch));
 $('#clearBtn').onclick=()=>{$('#q').value='';apply();$('#q').focus({preventScroll:true});};
 $('#resetFilters').onclick=()=>{
+  statusRequest++;readyStatus();
   useAccountView(false);
   FILTERS.forEach(f=>$('#'+f.id).value='');
   FIELD_FILTERS.forEach(f=>$('#'+f.id).value='');

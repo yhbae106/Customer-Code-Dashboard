@@ -76,7 +76,7 @@ export function createLookup({regions,roads}){
 }
 
 export async function readMapData(name){
-  const res=await fetch(new URL('data/'+name+'.bin?v=20261229-1',import.meta.url));
+  const res=await fetch(new URL('data/'+name+'.bin?v=20261229-1',import.meta.url),{cache:'force-cache'});
   if(!res.ok)throw Error('지도 자료를 불러오지 못했습니다.');
   const stream=res.body.pipeThrough(new DecompressionStream('gzip'));
   return new Response(stream).json();
@@ -85,6 +85,17 @@ export async function readMapData(name){
 if(typeof WorkerGlobalScope!=='undefined'&&self instanceof WorkerGlobalScope){
   self.onmessage=async({data:addresses})=>{
     try{
+      if(!Array.isArray(addresses)){
+        // Decode the local map bundle away from the search input. Only the
+        // version and content hash are passed, never a customer's details.
+        const {id,version,sourceVersion}=addresses;
+        if(!/^[a-f0-9]{24}$/.test(id))throw Error('좌표 파일명 오류');
+        const [pack,outline]=await Promise.all([readMapData('locations-'+id),readMapData('kr-outline')]);
+        if(pack.version!==version||pack.sourceVersion!==sourceVersion)throw Error('지도 버전 오류');
+        const coords=Float64Array.from(pack.coords);
+        self.postMessage({coords,regions:pack.regions,outline},[coords.buffer]);
+        return;
+      }
       const data=await readMapData('kr-addresses');
       const locate=createLookup(data);
       const coords=new Float64Array(addresses.length*4);

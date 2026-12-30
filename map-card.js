@@ -16,18 +16,55 @@
       document.head.append(node);
     });
   }
-  let css;
-  async function initialize(){
-    message('거래처 위치를 불러오고 있습니다.');
-    const [module]=await Promise.all([
-      import('./account-map.mjs?v=20261230-ui1'),
+  let css,prepared,engine;
+  const constrained=()=>navigator.connection?.saveData||/2g/.test(navigator.connection?.effectiveType||'');
+  async function prepareLocal(info){
+    if(!info||info.version!==AccountPack.version)return null;
+    let worker;
+    try{
+      const result=await new Promise((resolve,reject)=>{
+        worker=new Worker('map-lookup.mjs?v=20261230-fast1',{type:'module'});
+        worker.onmessage=({data})=>data.error?reject(Error(data.error)):resolve(data);
+        worker.onerror=()=>reject(Error('지도 인덱스를 준비하지 못했습니다.'));
+        worker.postMessage({id:info.files.locations,version:info.version,sourceVersion:info.sourceVersion});
+      });
+      if(result.coords.length!==info.manifest.business_count*4)throw Error('좌표 건수 불일치');
+      return {...result,sourceVersion:info.sourceVersion};
+    }finally{worker?.terminate();}
+  }
+  function prepare(){
+    return prepared||=lookupReady.then(prepareLocal).catch(()=>null);
+  }
+  // Keep the first paint and the initial search ahead of map traffic.
+  // No third-party tile or Leaflet request until the map is actually opened.
+  function warm(){if(!constrained()&&!document.hidden)prepare();}
+  for(const target of [nav,toggle]){
+    target.addEventListener('pointerenter',warm);
+    target.addEventListener('focus',warm);
+  }
+  function warmAfterResults(){
+    if(!descriptor||constrained())return;
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      if(window.requestIdleCallback)requestIdleCallback(warm,{timeout:1500});
+      else setTimeout(warm,200);
+    }));
+  }
+  if(defaultView)warmAfterResults();
+  else document.addEventListener('accounts:updated',warmAfterResults,{once:true});
+  function startEngine(){
+    return engine||=Promise.all([
+      import('./account-map.mjs?v=20261230-fast1'),
       window.L||asset('script','vendor/leaflet/leaflet.js?v=1.9.4'),
       css||=asset('link','vendor/leaflet/leaflet.css?v=1.9.4').catch(err=>{css=null;throw err;})
-    ]);
-    return module.createMap();
+    ]).catch(error=>{engine=null;throw error;});
+  }
+  async function initialize(){
+    message('거래처 위치를 불러오고 있습니다.');
+    const [[module],data]=await Promise.all([startEngine(),prepare()]);
+    return module.createMap(data?.sourceVersion===meta.sourceVersion?data:null);
   }
   function render(keepRegion=false){
-    if(body.hidden||!fullView||$('#q').disabled)return;
+    if(body.hidden||!defaultView||$('#q').disabled)return;
     if(controller){
       status.hidden=true;content.hidden=false;
       controller.update(filtered,requested,keepRegion===true);
@@ -49,6 +86,8 @@
   }
   function open(row){
     requested=row;
+    // A direct map link can start assets in parallel with the master DB.
+    if(!defaultView){prepare();startEngine().catch(()=>{});}
     body.hidden=false;
     toggle.setAttribute('aria-expanded','true');
     $('#mapToggleLabel').textContent='접기';
@@ -59,7 +98,7 @@
   function refresh(event){
     requested=null;
     const types=AccountTypes.tokens($('#typeFilter').value);
-    if(fullView)$('#mapSummary').textContent=(types.length?types.join(' + '):'조회')+' '+fmt(filtered.length)+'곳 · 판매처 기준';
+    if(defaultView)$('#mapSummary').textContent=(types.length?types.join(' + '):'조회')+' '+fmt(filtered.length)+'곳 · 판매처 기준';
     render(event?.detail?.keepRegion);
   }
   toggle.onclick=()=>{
